@@ -1,0 +1,307 @@
+export interface PrinterProfile {
+  id: string;
+  name: string;
+  widthMm: number;   // X
+  depthMm: number;   // Y (Z in Three.js)
+  heightMm: number;  // Z (Y in Three.js)
+  resX: number;
+  resY: number;
+  pixelSizeMm: number;
+  outputFormat: string;
+}
+
+export const PRINTER_PRESETS: PrinterProfile[] = [
+  {
+    id: 'creality-ld002h',
+    name: 'Creality LD-002H',
+    widthMm: 130,
+    depthMm: 82,
+    heightMm: 160,
+    resX: 2560,
+    resY: 1620,
+    pixelSizeMm: 0.051,
+    outputFormat: '.ctb',
+  },
+  {
+    id: 'elegoo-mars-4',
+    name: 'Elegoo Mars 4',
+    widthMm: 153.36,
+    depthMm: 77.76,
+    heightMm: 175,
+    resX: 8520,
+    resY: 4320,
+    pixelSizeMm: 0.018,
+    outputFormat: '.goo',
+  },
+  {
+    id: 'elegoo-saturn-3',
+    name: 'Elegoo Saturn 3',
+    widthMm: 218.88,
+    depthMm: 122.88,
+    heightMm: 250,
+    resX: 11520,
+    resY: 5120,
+    pixelSizeMm: 0.019,
+    outputFormat: '.ctb / .goo',
+  },
+  {
+    id: 'anycubic-mono-2',
+    name: 'Anycubic Photon Mono 2',
+    widthMm: 143,
+    depthMm: 89,
+    heightMm: 165,
+    resX: 4096,
+    resY: 2560,
+    pixelSizeMm: 0.035,
+    outputFormat: '.pm3n',
+  },
+];
+
+export interface PrintSettings {
+  layerHeightMm: number;
+  bottomLayers: number;
+  bottomExposureSec: number;
+  normalExposureSec: number;
+  liftDistanceMm: number;
+  liftSpeedMmMin: number;
+  retractSpeedMmMin: number;
+  lightOffDelaySec: number;
+  resinPricePerLiter: number;
+  antiAliasingLevel: 1 | 2 | 4;
+}
+
+export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
+  layerHeightMm: 0.05,
+  bottomLayers: 5,
+  bottomExposureSec: 28,
+  normalExposureSec: 2.5,
+  liftDistanceMm: 6,
+  liftSpeedMmMin: 65,
+  retractSpeedMmMin: 150,
+  lightOffDelaySec: 1.0,
+  resinPricePerLiter: 180,
+  antiAliasingLevel: 2,
+};
+
+export type SupportStyle = 'eco-tree' | 'light' | 'medium' | 'heavy';
+
+export interface SupportSettings {
+  style: SupportStyle;
+  overhangAngleDeg: number;
+  density: number; // 0.2 - 1.0
+  tipDiameterMm: number;
+  shaftDiameterMm: number;
+  baseDiameterMm: number;
+  baseHeightMm: number;
+  zLiftMm: number;
+  enableMerging: boolean;
+  mergeRadiusMm: number;
+  enableCrossBracing: boolean;
+  braceRadiusMm: number;
+  braceDiameterMm: number;
+  protectIslands: boolean;
+  enableUnifiedRaft: boolean;
+  raftThicknessMm: number;
+  enableMiniSupports: boolean;
+  enableInternalSupports: boolean;
+}
+
+export const SUPPORT_PRESETS: Record<SupportStyle, Partial<SupportSettings>> = {
+  'eco-tree': {
+    style: 'eco-tree',
+    tipDiameterMm: 0.35,
+    shaftDiameterMm: 1.05,
+    baseDiameterMm: 3.2,
+    baseHeightMm: 0.7,
+    enableMerging: true,
+    mergeRadiusMm: 10,
+    enableCrossBracing: true,
+    braceRadiusMm: 16,
+    braceDiameterMm: 0.65,
+  },
+  light: {
+    style: 'light',
+    tipDiameterMm: 0.3,
+    shaftDiameterMm: 0.85,
+    baseDiameterMm: 2.4,
+    baseHeightMm: 0.6,
+    enableMerging: true,
+    mergeRadiusMm: 8,
+    enableCrossBracing: true,
+    braceRadiusMm: 14,
+    braceDiameterMm: 0.55,
+  },
+  medium: {
+    style: 'medium',
+    tipDiameterMm: 0.45,
+    shaftDiameterMm: 1.25,
+    baseDiameterMm: 3.4,
+    baseHeightMm: 0.8,
+    enableMerging: true,
+    mergeRadiusMm: 9,
+    enableCrossBracing: true,
+    braceRadiusMm: 15,
+    braceDiameterMm: 0.7,
+  },
+  heavy: {
+    style: 'heavy',
+    tipDiameterMm: 0.65,
+    shaftDiameterMm: 1.7,
+    baseDiameterMm: 4.4,
+    baseHeightMm: 1.0,
+    enableMerging: false,
+    mergeRadiusMm: 6,
+    enableCrossBracing: true,
+    braceRadiusMm: 18,
+    braceDiameterMm: 0.85,
+  },
+};
+
+export const DEFAULT_SUPPORT_SETTINGS: SupportSettings = {
+  style: 'eco-tree',
+  overhangAngleDeg: 45,
+  density: 0.6,
+  tipDiameterMm: 0.35,
+  shaftDiameterMm: 1.05,
+  baseDiameterMm: 3.2,
+  baseHeightMm: 0.7,
+  zLiftMm: 5.0,
+  enableMerging: true,
+  mergeRadiusMm: 10,
+  enableCrossBracing: true,
+  braceRadiusMm: 16,
+  braceDiameterMm: 0.65,
+  protectIslands: true,
+  enableUnifiedRaft: true,
+  raftThicknessMm: 0.9,
+  enableMiniSupports: true,
+  enableInternalSupports: false,
+};
+
+export type Vec3 = [number, number, number];
+
+export interface DrainHole {
+  id: string;
+  localPoint: Vec3;
+  localNormal: Vec3;
+  diameterMm: number;
+  depthMm: number;
+}
+
+export interface HollowConfig {
+  enabled: boolean;
+  wallThicknessMm: number;
+  quality: 'fast' | 'medium' | 'high';
+  savedVolumeMm3: number;
+  savingsPercent: number;
+}
+
+export interface ModelInstance {
+  id: string;
+  name: string;
+  geometryId: string;
+  originalGeometryId: string;
+  position: Vec3; // Three.js coords: [X, Y (height), Z (depth)]
+  rotation: Vec3; // radians
+  scale: Vec3;
+  baseVolumeMm3: number;
+  originalVolumeMm3: number;
+  baseSize: Vec3; // [widthX, heightY, depthZ] at scale 1
+  color: string;
+  hollow: HollowConfig;
+  drainHoles: DrainHole[];
+}
+
+export interface SupportStrut {
+  id: string;
+  start: Vec3;
+  end: Vec3;
+  startRadius: number;
+  endRadius: number;
+  kind: 'tip' | 'branch' | 'trunk' | 'base' | 'brace';
+}
+
+export interface SupportItem {
+  id: string;
+  modelId: string;
+  contactPoint: Vec3;
+  contactNormal: Vec3;
+  tipEndPoint: Vec3;
+  trunkId: string;
+  isIsland: boolean;
+  isMiniSupport?: boolean;
+  miniAnchorPoint?: Vec3; // part-to-part anchor on lower solid surface
+  isInternal?: boolean;
+  loadClass: 'light' | 'medium' | 'heavy';
+  tipRadius: number;
+  branchRadius: number;
+}
+
+export interface SupportTrunk {
+  id: string;
+  topPoint: Vec3; // junction where branches meet
+  basePoint: Vec3; // on build plate (y = 0)
+  radius: number;
+  baseRadius: number;
+  baseHeight: number;
+  supportIds: string[];
+}
+
+export interface SupportBrace {
+  id: string;
+  trunkAId: string;
+  trunkBId: string;
+  start: Vec3;
+  end: Vec3;
+  radius: number;
+}
+
+export interface SupportStats {
+  totalSupports: number;
+  islandCount: number;
+  overhangCount: number;
+  miniSupportCount: number;
+  trunkCount: number;
+  braceCount: number;
+  straightVolumeMm3: number;
+  optimizedVolumeMm3: number;
+  savingsPercent: number;
+}
+
+export interface Plate {
+  id: string;
+  name: string;
+  models: ModelInstance[];
+  supports: SupportItem[];
+  trunks: SupportTrunk[];
+  braces: SupportBrace[];
+  unifiedRaft: boolean;
+  raftThicknessMm: number;
+  supportStats: SupportStats;
+}
+
+export interface PlateMetrics {
+  plateId: string;
+  plateName: string;
+  modelCount: number;
+  supportCount: number;
+  modelVolumeMl: number;
+  supportVolumeMl: number;
+  totalVolumeMl: number;
+  estimatedCost: number;
+  maxHeightMm: number;
+  layerCount: number;
+  estimatedTimeSec: number;
+  outOfBounds: boolean;
+}
+
+export type ActiveTool =
+  | 'select'
+  | 'move'
+  | 'rotate'
+  | 'scale'
+  | 'add-support'
+  | 'delete-support'
+  | 'add-hole';
+
+export type ViewMode = 'single' | 'overview';

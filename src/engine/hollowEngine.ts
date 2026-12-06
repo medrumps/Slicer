@@ -1,0 +1,388 @@
+import * as THREE from 'three';
+import { MeshBVH } from 'three-mesh-bvh';
+import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { DrainHole } from '../types/slicer';
+import { computeMeshVolumeMm3 } from './geometryUtils';
+
+/**
+ * Strips attributes to position + normal and ensures non-indexed geometry for CSG/merge consistency.
+ */
+function sanitizeForCSG(raw: THREE.BufferGeometry): THREE.BufferGeometry {
+  const geo = raw.index ? raw.toNonIndexed() : raw.clone();
+  for (const attr of Object.keys(geo.attributes)) {
+    if (attr !== 'position' && attr !== 'normal') {
+      geo.deleteAttribute(attr);
+    }
+  }
+  if (!geo.getAttribute('normal')) {
+    geo.computeVertexNormals();
+  }
+  return geo;
+}
+
+/**
+ * Flips triangle winding order so normals point inward (for hollow inner cavity shells).
+ */
+function flipGeometryWinding(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  const g = geo.index ? geo.toNonIndexed() : geo.clone();
+  const pos = g.getAttribute('position');
+  for (let i = 0; i < pos.count; i += 3) {
+    const x1 = pos.getX(i + 1),
+      y1 = pos.getY(i + 1),
+      z1 = pos.getZ(i + 1);
+    const x2 = pos.getX(i + 2),
+      y2 = pos.getY(i + 2),
+      z2 = pos.getZ(i + 2);
+    pos.setXYZ(i + 1, x2, y2, z2);
+    pos.setXYZ(i + 2, x1, y1, z1);
+  }
+  pos.needsUpdate = true;
+  g.computeVertexNormals();
+  return g;
+}
+
+/**
+ * Fast Surface Nets isosurface extractor on a 3D scalar field.
+ * Produces a smooth, watertight triangle mesh at field === 0 (negative = inside cavity).
+ */
+function extractSurfaceNets(
+  field: Float32Array,
+  nx: number,
+  ny: number,
+  nz: number,
+  origin: THREE.Vector3,
+  step: number
+): THREE.BufferGeometry | null {
+  const idx = (x: number, y: number, z: number) => x + nx * (y + ny * z);
+
+  // Store vertex index per active cell (x in [0..nx-2], y in [0..ny-2], z in [0..nz-2])
+  const cellVert = new Int32Array(nx * ny * nz).fill(-1);
+  const vertices: number[] = [];
+
+  const cornerOffsets = [
+    [0, 0, 0],
+    [1, 0, 0],
+    [0, 1, 0],
+    [1, 1, 0],
+    [0, 0, 1],
+    [1, 0, 1],
+    [0, 1, 1],
+    [1, 1, 1],
+  ];
+
+  const cubeEdges = [
+    [0, 1], [2, 3], [4, 5], [6, 7],
+    [0, 2], [1, 3], [4, 6], [5, 7],
+    [0, 4], [1, 5], [2, 6], [3, 7],
+  ];
+
+  // 1. Place one vertex inside each cell that crosses zero
+  for (let z = 0; z < nz - 1; z++) {
+    for (let y = 0; y < ny - 1; y++) {
+      for (let x = 0; x < nx - 1; x++) {
+        const vals = new Float32Array(8);
+        let mask = 0;
+        for (let c = 0; c < 8; c++) {
+          const [dx, dy, dz] = cornerOffsets[c];
+          const v = field[idx(x + dx, y + dy, z + dz)];
+          vals[c] = v;
+          if (v < 0) mask |= 1 << c;
+        }
+        if (mask === 0 || mask === 255) continue;
+
+        let sx = 0,
+          sy = 0,
+          sz = 0,
+          count = 0;
+        for (let e = 0; e < 12; e++) {
+          const [c0, c1] = cubeEdges[e];
+          const v0 = vals[c0];
+          const v1 = vals[c1];
+          if ((v0 < 0) === (v1 < 0)) continue;
+          const t = v0 / (v0 - v1);
+          const o0 = cornerOffsets[c0];
+          const o1 = cornerOffsets[c1];
+          sx += o0[0] + (o1[0] - o0[0]) * t;
+          sy += o0[1] + (o1[1] - o0[1]) * t;
+          sz += o0[2] + (o1[2] - o0[2]) * t;
+          count++;
+        }
+
+        if (count > 0) {
+          cellVert[idx(x, y, z)] = vertices.length / 3;
+          vertices.push(
+            origin.x + (x + sx / count) * step,
+            origin.y + (y + sy / count) * step,
+            origin.z + (z + sz / count) * step
+          );
+        }
+      }
+    }
+  }
+
+  if (vertices.length === 0) return null;
+
+  // 2. Emit quads (as 2 triangles) for every sign-changing grid edge
+  const indices: number[] = [];
+  const pushQuad = (a: number, b: number, c: number, d: number, flip: boolean) => {
+    if (a < 0 || b < 0 || c < 0 || d < 0) return;
+    if (flip) {
+      indices.push(a, c, b, a, d, c);
+    } else {
+      indices.push(a, b, c, a, c, d);
+    }
+  };
+
+  for (let z = 1; z < nz - 1; z++) {
+    for (let y = 1; y < ny - 1; y++) {
+      for (let x = 1; x < nx - 1; x++) {
+        const v0 = field[idx(x, y, z)];
+        const inside0 = v0 < 0;
+
+        // Edge along +X
+        if (x < nx - 2) {
+          const inside1 = field[idx(x + 1, y, z)] < 0;
+          if (inside0 !== inside1) {
+            pushQuad(
+              cellVert[idx(x, y - 1, z - 1)],
+              cellVert[idx(x, y, z - 1)],
+              cellVert[idx(x, y, z)],
+              cellVert[idx(x, y - 1, z)],
+              !inside0
+            );
+          }
+        }
+
+        // Edge along +Y
+        if (y < ny - 2) {
+          const inside1 = field[idx(x, y + 1, z)] < 0;
+          if (inside0 !== inside1) {
+            pushQuad(
+              cellVert[idx(x - 1, y, z - 1)],
+              cellVert[idx(x - 1, y, z)],
+              cellVert[idx(x, y, z)],
+              cellVert[idx(x, y, z - 1)],
+              !inside0
+            );
+          }
+        }
+
+        // Edge along +Z
+        if (z < nz - 2) {
+          const inside1 = field[idx(x, y, z + 1)] < 0;
+          if (inside0 !== inside1) {
+            pushQuad(
+              cellVert[idx(x - 1, y - 1, z)],
+              cellVert[idx(x, y - 1, z)],
+              cellVert[idx(x, y, z)],
+              cellVert[idx(x - 1, y, z)],
+              !inside0
+            );
+          }
+        }
+      }
+    }
+  }
+
+  if (indices.length === 0) return null;
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geo.setIndex(indices);
+  const nonIdx = geo.toNonIndexed();
+  nonIdx.computeVertexNormals();
+  return nonIdx;
+}
+
+/**
+ * Generates the inner cavity mesh inset by `wallThicknessMm` from `outerGeometry`.
+ */
+function buildInnerCavityGeometry(
+  outerGeometry: THREE.BufferGeometry,
+  wallThicknessMm: number,
+  quality: 'fast' | 'medium' | 'high'
+): THREE.BufferGeometry | null {
+  outerGeometry.computeBoundingBox();
+  const bb = outerGeometry.boundingBox!;
+  const size = new THREE.Vector3();
+  bb.getSize(size);
+  const maxDim = Math.max(size.x, size.y, size.z);
+  if (maxDim <= wallThicknessMm * 2.1) return null;
+
+  const targetRes = quality === 'high' ? 68 : quality === 'medium' ? 50 : 36;
+  const step = maxDim / targetRes;
+
+  const nx = Math.max(8, Math.ceil(size.x / step) + 3);
+  const ny = Math.max(8, Math.ceil(size.y / step) + 3);
+  const nz = Math.max(8, Math.ceil(size.z / step) + 3);
+
+  const origin = new THREE.Vector3(bb.min.x - step, bb.min.y - step, bb.min.z - step);
+  const bvh = new MeshBVH(outerGeometry);
+
+  const field = new Float32Array(nx * ny * nz).fill(wallThicknessMm);
+  const idx = (x: number, y: number, z: number) => x + nx * (y + ny * z);
+
+  // Fast column raycast parity (+Y) to identify interior voxels
+  const ray = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0, 1, 0));
+  const pt = new THREE.Vector3();
+  const hitTarget = { point: new THREE.Vector3(), distance: 0, faceIndex: 0 };
+
+  let hasDeepInterior = false;
+
+  for (let z = 0; z < nz; z++) {
+    const wz = origin.z + z * step;
+    for (let x = 0; x < nx; x++) {
+      const wx = origin.x + x * step;
+      ray.origin.set(wx, origin.y - 2, wz);
+
+      const hits = bvh.raycast(ray, THREE.DoubleSide);
+      if (hits.length < 2) continue;
+
+      // Sort intersection Y positions
+      const ys = hits.map((h) => h.point.y).sort((a, b) => a - b);
+
+      // Deduplicate nearly identical hits (shared triangle edges)
+      const cleanYs: number[] = [];
+      for (const yv of ys) {
+        if (cleanYs.length === 0 || yv - cleanYs[cleanYs.length - 1] > 1e-4) {
+          cleanYs.push(yv);
+        }
+      }
+
+      let hitIdx = 0;
+      for (let y = 0; y < ny; y++) {
+        const wy = origin.y + y * step;
+        while (hitIdx < cleanYs.length && cleanYs[hitIdx] < wy) {
+          hitIdx++;
+        }
+        const isInside = hitIdx % 2 === 1;
+        if (isInside) {
+          pt.set(wx, wy, wz);
+          const closest = bvh.closestPointToPoint(pt, hitTarget);
+          const dist = closest ? closest.distance : 0;
+          const phi = wallThicknessMm - dist; // negative = inside hollow cavity
+          field[idx(x, y, z)] = phi;
+          if (phi < 0) hasDeepInterior = true;
+        }
+      }
+    }
+  }
+
+  if (!hasDeepInterior) return null;
+
+  return extractSurfaceNets(field, nx, ny, nz, origin, step);
+}
+
+/**
+ * Builds a cylinder geometry oriented along the drain hole normal, piercing from outside into the cavity.
+ */
+function buildDrainHoleCylinder(hole: DrainHole): THREE.BufferGeometry {
+  const r = hole.diameterMm / 2;
+  const len = hole.depthMm;
+  const cyl = new THREE.CylinderGeometry(r, r, len, 18, 1, false);
+
+  const normal = new THREE.Vector3(...hole.localNormal).normalize();
+  const pos = new THREE.Vector3(...hole.localPoint);
+  // Center cylinder slightly inward along -normal so it cleanly pierces both outer and inner wall
+  const center = pos.clone().addScaledVector(normal, -len * 0.35);
+  const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
+  const mat = new THREE.Matrix4().compose(center, quat, new THREE.Vector3(1, 1, 1));
+  cyl.applyMatrix4(mat);
+  return sanitizeForCSG(cyl);
+}
+
+/**
+ * Hollows a model geometry with exact wall thickness and optionally punches physical drain holes via CSG.
+ */
+export function hollowAndDrillGeometry(
+  originalGeo: THREE.BufferGeometry,
+  wallThicknessMm: number,
+  quality: 'fast' | 'medium' | 'high',
+  drainHoles: DrainHole[]
+): {
+  geometry: THREE.BufferGeometry;
+  volumeMm3: number;
+  cavityVolumeMm3: number;
+  hollowed: boolean;
+} {
+  const cleanOuter = sanitizeForCSG(originalGeo);
+  const outerVol = computeMeshVolumeMm3(cleanOuter);
+
+  const cavity = buildInnerCavityGeometry(cleanOuter.clone(), wallThicknessMm, quality);
+  if (!cavity) {
+    return {
+      geometry: cleanOuter,
+      volumeMm3: outerVol,
+      cavityVolumeMm3: 0,
+      hollowed: false,
+    };
+  }
+
+  const cavityVol = computeMeshVolumeMm3(cavity);
+
+  // If no drain holes yet, merging outer + inverted-winding cavity is instant and preserves 100% outer detail!
+  if (drainHoles.length === 0) {
+    const invertedCavity = sanitizeForCSG(flipGeometryWinding(cavity));
+    const merged = mergeGeometries([sanitizeForCSG(cleanOuter), invertedCavity], false);
+    if (!merged) {
+      return {
+        geometry: cleanOuter,
+        volumeMm3: outerVol,
+        cavityVolumeMm3: 0,
+        hollowed: false,
+      };
+    }
+    const finalVol = Math.max(outerVol * 0.05, outerVol - cavityVol);
+    return {
+      geometry: merged,
+      volumeMm3: finalVol,
+      cavityVolumeMm3: cavityVol,
+      hollowed: true,
+    };
+  }
+
+  // With drain holes: use three-bvh-csg to physically carve out cavity + drain hole tunnels
+  try {
+    const evaluator = new Evaluator();
+    evaluator.useGroups = false;
+    evaluator.attributes = ['position', 'normal'];
+
+    let resultBrush = new Brush(cleanOuter);
+    resultBrush.updateMatrixWorld();
+
+    const cavityBrush = new Brush(sanitizeForCSG(cavity));
+    cavityBrush.updateMatrixWorld();
+
+    resultBrush = evaluator.evaluate(resultBrush, cavityBrush, SUBTRACTION);
+
+    for (const hole of drainHoles) {
+      const holeGeo = buildDrainHoleCylinder(hole);
+      const holeBrush = new Brush(holeGeo);
+      holeBrush.updateMatrixWorld();
+      resultBrush = evaluator.evaluate(resultBrush, holeBrush, SUBTRACTION);
+    }
+
+    const finalGeo = sanitizeForCSG(resultBrush.geometry);
+    finalGeo.computeVertexNormals();
+    const computedVol = computeMeshVolumeMm3(finalGeo);
+    const safeVol = computedVol > 0 && computedVol < outerVol ? computedVol : Math.max(outerVol * 0.05, outerVol - cavityVol);
+
+    return {
+      geometry: finalGeo,
+      volumeMm3: safeVol,
+      cavityVolumeMm3: Math.max(0, outerVol - safeVol),
+      hollowed: true,
+    };
+  } catch (err) {
+    console.warn('CSG fallback to merged hollow shell:', err);
+    const invertedCavity = flipGeometryWinding(cavity);
+    const merged = mergeGeometries([cleanOuter, invertedCavity], false) ?? cleanOuter;
+    return {
+      geometry: merged,
+      volumeMm3: Math.max(outerVol * 0.05, outerVol - cavityVol),
+      cavityVolumeMm3: cavityVol,
+      hollowed: true,
+    };
+  }
+}
