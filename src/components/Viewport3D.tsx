@@ -540,9 +540,85 @@ export const Viewport3D: React.FC = () => {
     scene.add(contentGroup);
     contentGroupRef.current = contentGroup;
 
-    // Pointer click handling (distinguish click vs orbit drag)
+    // Live 3D Ghost Support Preview (follows cursor in add-support / delete-support modes)
+    const ghostGroup = new THREE.Group();
+    ghostGroup.visible = false;
+    const ghostTip = new THREE.Mesh(
+      new THREE.SphereGeometry(0.65, 12, 10),
+      new THREE.MeshBasicMaterial({ color: '#34d399', transparent: true, opacity: 0.9 })
+    );
+    const ghostLineGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0, -10, 0),
+    ]);
+    const ghostLine = new THREE.Line(
+      ghostLineGeo,
+      new THREE.LineBasicMaterial({ color: '#34d399', transparent: true, opacity: 0.85 })
+    );
+    const ghostBaseRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.9, 1.4, 20),
+      new THREE.MeshBasicMaterial({ color: '#34d399', side: THREE.DoubleSide, transparent: true, opacity: 0.8 })
+    );
+    ghostBaseRing.rotation.x = -Math.PI / 2;
+    ghostGroup.add(ghostTip, ghostLine, ghostBaseRing);
+    scene.add(ghostGroup);
+
+    const deleteRing = new THREE.Mesh(
+      new THREE.SphereGeometry(1.1, 14, 12),
+      new THREE.MeshBasicMaterial({ color: '#f43f5e', wireframe: true })
+    );
+    deleteRing.visible = false;
+    scene.add(deleteRing);
+
+    // Pointer click & hover handling (distinguish click vs orbit drag)
     let downX = 0;
     let downY = 0;
+
+    const onPointerMove = (e: PointerEvent) => {
+      const state = useSlicerStore.getState();
+      if (state.viewMode !== 'single') {
+        ghostGroup.visible = false;
+        deleteRing.visible = false;
+        return;
+      }
+
+      if (state.activeTool !== 'add-support' && state.activeTool !== 'delete-support') {
+        ghostGroup.visible = false;
+        deleteRing.visible = false;
+        return;
+      }
+
+      const rect = renderer.domElement.getBoundingClientRect();
+      const mouse = new THREE.Vector2(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1
+      );
+      const raycaster = new THREE.Raycaster();
+      raycaster.setFromCamera(mouse, camera);
+
+      if (state.activeTool === 'add-support') {
+        deleteRing.visible = false;
+        const hits = raycaster.intersectObjects(pickablesRef.current.models, false);
+        if (hits.length > 0) {
+          const pt = hits[0].point;
+          ghostGroup.visible = true;
+          ghostTip.position.copy(pt);
+          ghostLineGeo.setFromPoints([pt, new THREE.Vector3(pt.x, 0.1, pt.z)]);
+          ghostBaseRing.position.set(pt.x, 0.15, pt.z);
+        } else {
+          ghostGroup.visible = false;
+        }
+      } else if (state.activeTool === 'delete-support') {
+        ghostGroup.visible = false;
+        const hits = raycaster.intersectObjects(pickablesRef.current.supports, false);
+        if (hits.length > 0) {
+          deleteRing.visible = true;
+          deleteRing.position.copy(hits[0].point);
+        } else {
+          deleteRing.visible = false;
+        }
+      }
+    };
 
     const onPointerDown = (e: PointerEvent) => {
       downX = e.clientX;
@@ -642,6 +718,7 @@ export const Viewport3D: React.FC = () => {
       state.clearSupportSelection();
     };
 
+    renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
 
@@ -665,6 +742,7 @@ export const Viewport3D: React.FC = () => {
     return () => {
       cancelAnimationFrame(animId);
       ro.disconnect();
+      renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       transform.dispose();
@@ -809,7 +887,14 @@ export const Viewport3D: React.FC = () => {
       onDragLeave={() => setIsDraggingFile(false)}
       onDrop={handleDrop}
     >
-      <div ref={containerRef} className="w-full h-full" />
+      <div
+        ref={containerRef}
+        className={`w-full h-full ${
+          activeTool === 'add-support' || activeTool === 'delete-support' || activeTool === 'add-hole'
+            ? 'cursor-crosshair'
+            : ''
+        }`}
+      />
 
       {/* Selection Status Indicator Pill (Top-Left) */}
       <div className="absolute top-3 left-3 z-10 flex items-center gap-2">

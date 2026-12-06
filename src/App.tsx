@@ -35,10 +35,14 @@ export const App: React.FC = () => {
         state.redo();
         return;
       }
-      if (k === 'q') state.setActiveTool('select');
+      if (k === 'q' || e.key === 'Escape') state.setActiveTool('select');
       else if (k === 'w') state.setActiveTool('move');
       else if (k === 'e') state.setActiveTool('rotate');
       else if (k === 'r') state.setActiveTool('scale');
+      else if (k === 'a')
+        state.setActiveTool(state.activeTool === 'add-support' ? 'select' : 'add-support');
+      else if (k === 'x')
+        state.setActiveTool(state.activeTool === 'delete-support' ? 'select' : 'delete-support');
       else if (e.key === 'Delete' || e.key === 'Backspace') {
         if (state.selectedSupportIds.length > 0) {
           state.selectedSupportIds.forEach((id) => state.deleteSupportById(id));

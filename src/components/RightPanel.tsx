@@ -22,6 +22,8 @@ import {
   Wand2,
   ShieldCheck,
   Scissors,
+  PlusCircle,
+  MinusCircle,
 } from 'lucide-react';
 import { useSlicerStore } from '../store/useSlicerStore';
 import { calculatePlateMetrics, formatDuration } from '../engine/metrics';
@@ -473,20 +475,56 @@ export const RightPanel: React.FC = () => {
               </div>
             )}
 
-            {/* Manual Fuse & Connect Controls */}
-            <div className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800 space-y-2">
+            {/* Manual Add, Delete, Fuse & Connect Controls */}
+            <div className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800 space-y-2.5">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold text-slate-300">
+                <span className="text-[11px] font-semibold text-slate-200">
                   Edição Manual de Suportes
                 </span>
                 <span className="text-[10px] text-slate-500">
                   {selectedSupportIds.length} selecionado(s)
                 </span>
               </div>
+
+              {/* Individual Add / Delete Support Toggle Buttons */}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  onClick={() =>
+                    setActiveTool(activeTool === 'add-support' ? 'select' : 'add-support')
+                  }
+                  className={`py-2 px-2 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 border transition cursor-pointer ${
+                    activeTool === 'add-support'
+                      ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow-sm shadow-emerald-500/30'
+                      : 'bg-slate-800 hover:bg-slate-700 text-emerald-300 border-slate-700'
+                  }`}
+                  title="Clique na superfície do modelo 3D para adicionar um suporte individual (Tecla A)"
+                >
+                  <PlusCircle className="w-3.5 h-3.5" />
+                  {activeTool === 'add-support' ? 'Adicionando...' : 'Adicionar (A)'}
+                </button>
+                <button
+                  onClick={() =>
+                    setActiveTool(activeTool === 'delete-support' ? 'select' : 'delete-support')
+                  }
+                  className={`py-2 px-2 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 border transition cursor-pointer ${
+                    activeTool === 'delete-support'
+                      ? 'bg-rose-500 text-white border-rose-400 shadow-sm shadow-rose-500/30'
+                      : 'bg-slate-800 hover:bg-slate-700 text-rose-300 border-slate-700'
+                  }`}
+                  title="Clique em qualquer suporte individual no 3D para deletá-lo (Tecla X)"
+                >
+                  <MinusCircle className="w-3.5 h-3.5" />
+                  {activeTool === 'delete-support' ? 'Deletando...' : 'Deletar (X)'}
+                </button>
+              </div>
+
               <p className="text-[11px] text-slate-400 leading-relaxed">
-                Segure <kbd className="px-1 py-0.5 rounded bg-slate-800 text-slate-200">Shift</kbd> e
-                clique em 2+ suportes no 3D para fundir seus troncos ou criar conexões cruzadas.
+                Ative <strong>Adicionar</strong> ou <strong>Deletar</strong> para editar suportes um
+                a um no 3D, ou segure{' '}
+                <kbd className="px-1 py-0.5 rounded bg-slate-800 text-slate-200">Shift</kbd> +
+                clique em 2+ suportes para fundir/conectar.
               </p>
+
               <div className="grid grid-cols-2 gap-2">
                 <button
                   onClick={fuseSelectedSupports}

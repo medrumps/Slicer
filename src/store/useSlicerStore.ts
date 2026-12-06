@@ -1420,6 +1420,10 @@ export const useSlicerStore = create<SlicerState>((set, get) => ({
 
   addManualSupportAt: (modelId, point, normal) =>
     set((s) => {
+      const snap: HistorySnapshot = {
+        plates: clonePlatesForHistory(s.plates),
+        activePlateId: s.activePlateId,
+      };
       const { support, trunk } = createManualSupport(modelId, point, normal, s.supportSettings);
       return {
         plates: s.plates.map((p) => {
@@ -1433,33 +1437,44 @@ export const useSlicerStore = create<SlicerState>((set, get) => ({
             supportStats: computeSupportStats(supports, trunks, p.braces, s.supportSettings),
           };
         }),
-        statusMessage: 'Suporte manual adicionado',
+        historyPast: [...s.historyPast, snap].slice(-30),
+        historyFuture: [],
+        statusMessage: 'Suporte manual adicionado (Ctrl+Z para desfazer)',
       };
     }),
 
   deleteSupportById: (supportId) =>
-    set((s) => ({
-      plates: s.plates.map((p) => {
-        if (p.id !== s.activePlateId) return p;
-        const supports = p.supports.filter((x) => x.id !== supportId);
-        const activeTrunkIds = new Set(supports.map((x) => x.trunkId));
-        const trunks = p.trunks
-          .filter((t) => activeTrunkIds.has(t.id))
-          .map((t) => ({ ...t, supportIds: t.supportIds.filter((id) => id !== supportId) }));
-        const validTrunkIds = new Set(trunks.map((t) => t.id));
-        const braces = p.braces.filter(
-          (b) => validTrunkIds.has(b.trunkAId) && validTrunkIds.has(b.trunkBId)
-        );
-        return {
-          ...p,
-          supports,
-          trunks,
-          braces,
-          supportStats: computeSupportStats(supports, trunks, braces, s.supportSettings),
-        };
-      }),
-      selectedSupportIds: s.selectedSupportIds.filter((id) => id !== supportId),
-    })),
+    set((s) => {
+      const snap: HistorySnapshot = {
+        plates: clonePlatesForHistory(s.plates),
+        activePlateId: s.activePlateId,
+      };
+      return {
+        plates: s.plates.map((p) => {
+          if (p.id !== s.activePlateId) return p;
+          const supports = p.supports.filter((x) => x.id !== supportId);
+          const activeTrunkIds = new Set(supports.map((x) => x.trunkId));
+          const trunks = p.trunks
+            .filter((t) => activeTrunkIds.has(t.id))
+            .map((t) => ({ ...t, supportIds: t.supportIds.filter((id) => id !== supportId) }));
+          const validTrunkIds = new Set(trunks.map((t) => t.id));
+          const braces = p.braces.filter(
+            (b) => validTrunkIds.has(b.trunkAId) && validTrunkIds.has(b.trunkBId)
+          );
+          return {
+            ...p,
+            supports,
+            trunks,
+            braces,
+            supportStats: computeSupportStats(supports, trunks, braces, s.supportSettings),
+          };
+        }),
+        selectedSupportIds: s.selectedSupportIds.filter((id) => id !== supportId),
+        historyPast: [...s.historyPast, snap].slice(-30),
+        historyFuture: [],
+        statusMessage: 'Suporte individual removido (Ctrl+Z para desfazer)',
+      };
+    }),
 
   fuseSelectedSupports: () =>
     set((s) => {

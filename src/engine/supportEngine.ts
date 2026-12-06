@@ -122,8 +122,8 @@ export function generateSmartSupportsForPlate(
   const rawCandidates: CandidatePoint[] = [];
 
   const criticalCos = -Math.cos((settings.overhangAngleDeg * Math.PI) / 180);
-  // Spatial spacing inversely proportional to density (density 1.0 -> ~3.2mm, density 0.2 -> ~9.5mm)
-  const spacingMm = 11.0 - settings.density * 7.8;
+  // Tighter spatial spacing so sharp rims & overhang spans never get skipped
+  const spacingMm = 8.6 - settings.density * 5.8;
 
   for (const { model, geometry, bvh } of worldMeshes) {
     const pos = geometry.getAttribute('position');
@@ -135,8 +135,8 @@ export function generateSmartSupportsForPlate(
     const triNormal = new THREE.Vector3();
     const centroid = new THREE.Vector3();
 
-    // 1. Grid-based Island (Local Z/Y Minima) detection
-    const cellSize = 3.0;
+    // 1. Fine 1.8mm grid-based Island (Local Z/Y Minima) detection catches sharp spikes, chins & rims
+    const cellSize = 1.8;
     const lowestInCell = new Map<string, { point: THREE.Vector3; normal: THREE.Vector3 }>();
 
     const triCount = Math.floor(pos.count / 3);
@@ -154,7 +154,7 @@ export function generateSmartSupportsForPlate(
       triNormal.normalize();
 
       // Track lowest downward-facing vertex per XY cell for island detection
-      if (settings.protectIslands && triNormal.y < -0.15) {
+      if (settings.protectIslands && triNormal.y < -0.1) {
         for (const v of [v0, v1, v2]) {
           if (v.y < 0.45) continue; // Already resting on build plate
           const key = `${Math.floor(v.x / cellSize)},${Math.floor(v.z / cellSize)}`;
@@ -165,20 +165,32 @@ export function generateSmartSupportsForPlate(
         }
       }
 
-      // 2. Overhang face detection
+      // 2. Overhang face detection (centroid + lowest vertex of steep overhang edges/rims)
       if (triNormal.y <= criticalCos) {
         centroid.copy(v0).add(v1).add(v2).divideScalar(3);
-        if (centroid.y < 0.45) continue;
-
-        const isFlat = triNormal.y < -0.88;
-        rawCandidates.push({
-          modelId: model.id,
-          point: centroid.clone(),
-          normal: triNormal.clone(),
-          isIsland: false,
-          loadClass: isFlat && area > 2.5 ? 'heavy' : area > 0.8 ? 'medium' : 'light',
-          priority: Math.abs(triNormal.y) * 10 + Math.min(area, 10) - centroid.y * 0.02,
-        });
+        if (centroid.y >= 0.45) {
+          const isFlat = triNormal.y < -0.88;
+          rawCandidates.push({
+            modelId: model.id,
+            point: centroid.clone(),
+            normal: triNormal.clone(),
+            isIsland: false,
+            loadClass: isFlat && area > 2.0 ? 'heavy' : area > 0.6 ? 'medium' : 'light',
+            priority: Math.abs(triNormal.y) * 12 + Math.min(area, 10) - centroid.y * 0.02,
+          });
+        }
+        // Also include the lowest vertex of large overhang triangles so rims/corners get supported!
+        const lowestV = v0.y <= v1.y && v0.y <= v2.y ? v0 : v1.y <= v2.y ? v1 : v2;
+        if (lowestV.y >= 0.45 && area > 0.35) {
+          rawCandidates.push({
+            modelId: model.id,
+            point: lowestV.clone(),
+            normal: triNormal.clone(),
+            isIsland: false,
+            loadClass: 'medium',
+            priority: Math.abs(triNormal.y) * 14 - lowestV.y * 0.03,
+          });
+        }
       }
     }
 
@@ -239,7 +251,7 @@ export function generateSmartSupportsForPlate(
     if (!tooClose) {
       selected.push(cand);
     }
-    if (selected.length >= 160) break; // safety cap for interactive speed
+    if (selected.length >= 220) break; // safety cap for interactive speed
   }
 
   // Build tip endpoints (short tapered stem descending from contact point)
