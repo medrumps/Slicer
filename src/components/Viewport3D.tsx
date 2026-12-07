@@ -11,6 +11,11 @@ import {
   getGeometry,
 } from '../engine/geometryUtils';
 import { getPlateOutOfBoundsViolations } from '../engine/nestingEngine';
+import {
+  buildPaintedGeometry,
+  getPaintRegions,
+  REGION_PALETTE,
+} from '../engine/paintSplitEngine';
 import { Plate, PrinterProfile, Vec3 } from '../types/slicer';
 
 function buildPlateStageGroup(
@@ -23,6 +28,7 @@ function buildPlateStageGroup(
   overhangAngleDeg: number,
   selectedModelIds: string[],
   selectedSupportIds: string[],
+  selectedPaintRegions: number[],
   xrayMode: boolean,
   clippingPlane: THREE.Plane | null
 ): {
@@ -113,17 +119,21 @@ function buildPlateStageGroup(
 
     const isSelected = selectedModelSet.has(m.id);
     const isOob = oobModelIds.has(m.id);
+    const hasPaint = Boolean(getPaintRegions(m.id));
+    const useVertexColors = showOverhangHeatmap || hasPaint;
     const renderGeo = showOverhangHeatmap
       ? buildOverhangColoredGeometry(baseGeo, overhangAngleDeg, m.rotation, m.scale)
+      : hasPaint
+      ? buildPaintedGeometry(baseGeo, m.id, selectedPaintRegions)
       : baseGeo;
 
     const mat = new THREE.MeshStandardMaterial({
-      color: showOverhangHeatmap ? '#ffffff' : isOob ? '#fb7185' : isSelected ? '#7dd3fc' : m.color,
-      vertexColors: showOverhangHeatmap,
+      color: useVertexColors ? '#ffffff' : isOob ? '#fb7185' : isSelected ? '#7dd3fc' : m.color,
+      vertexColors: useVertexColors,
       roughness: 0.42,
       metalness: 0.08,
-      emissive: isOob ? '#be123c' : isSelected ? '#0284c7' : '#000000',
-      emissiveIntensity: isOob ? 0.35 : isSelected ? 0.28 : 0,
+      emissive: isOob ? '#be123c' : isSelected && !hasPaint ? '#0284c7' : '#000000',
+      emissiveIntensity: isOob ? 0.35 : isSelected && !hasPaint ? 0.28 : 0,
       transparent: xrayMode,
       opacity: xrayMode ? 0.42 : 1.0,
       depthWrite: !xrayMode,
@@ -429,6 +439,8 @@ export const Viewport3D: React.FC = () => {
   const selectedModelId = useSlicerStore((s) => s.selectedModelId);
   const selectedModelIds = useSlicerStore((s) => s.selectedModelIds);
   const selectedSupportIds = useSlicerStore((s) => s.selectedSupportIds);
+  const selectedPaintRegions = useSlicerStore((s) => s.selectedPaintRegions);
+  const paintVersion = useSlicerStore((s) => s.paintVersion);
   const showOverhangHeatmap = useSlicerStore((s) => s.showOverhangHeatmap);
   const showBuildVolume = useSlicerStore((s) => s.showBuildVolume);
   const xrayMode = useSlicerStore((s) => s.xrayMode);
@@ -573,21 +585,40 @@ export const Viewport3D: React.FC = () => {
     deleteRing.visible = false;
     scene.add(deleteRing);
 
+    const paintBrushSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 18, 14),
+      new THREE.MeshBasicMaterial({
+        color: '#fb7185',
+        transparent: true,
+        opacity: 0.32,
+        wireframe: true,
+      })
+    );
+    paintBrushSphere.visible = false;
+    scene.add(paintBrushSphere);
+
     // Pointer click & hover handling (distinguish click vs orbit drag)
     let downX = 0;
     let downY = 0;
+    let isPaintingStroke = false;
 
     const onPointerMove = (e: PointerEvent) => {
       const state = useSlicerStore.getState();
       if (state.viewMode !== 'single') {
         ghostGroup.visible = false;
         deleteRing.visible = false;
+        paintBrushSphere.visible = false;
         return;
       }
 
-      if (state.activeTool !== 'add-support' && state.activeTool !== 'delete-support') {
+      if (
+        state.activeTool !== 'add-support' &&
+        state.activeTool !== 'delete-support' &&
+        state.activeTool !== 'paint-split'
+      ) {
         ghostGroup.visible = false;
         deleteRing.visible = false;
+        paintBrushSphere.visible = false;
         return;
       }
 
@@ -598,6 +629,32 @@ export const Viewport3D: React.FC = () => {
       );
       const raycaster = new THREE.Raycaster();
       raycaster.setFromCamera(mouse, camera);
+
+      if (state.activeTool === 'paint-split') {
+        ghostGroup.visible = false;
+        deleteRing.visible = false;
+        const hits = raycaster.intersectObjects(pickablesRef.current.models, false);
+        if (hits.length > 0) {
+          const hit = hits[0];
+          const col = REGION_PALETTE[state.paintActiveRegion]?.hex ?? '#fb7185';
+          (paintBrushSphere.material as THREE.MeshBasicMaterial).color.set(col);
+          paintBrushSphere.scale.setScalar(state.paintBrushRadiusMm);
+          paintBrushSphere.position.copy(hit.point);
+          paintBrushSphere.visible = true;
+
+          if (isPaintingStroke && (e.buttons & 1) === 1) {
+            const mid = hit.object.userData.modelId as string;
+            if (mid) {
+              state.paintAtWorldPoint(mid, [hit.point.x, hit.point.y, hit.point.z]);
+            }
+          }
+        } else {
+          paintBrushSphere.visible = false;
+        }
+        return;
+      }
+
+      paintBrushSphere.visible = false;
 
       if (state.activeTool === 'add-support') {
         deleteRing.visible = false;
@@ -626,9 +683,42 @@ export const Viewport3D: React.FC = () => {
     const onPointerDown = (e: PointerEvent) => {
       downX = e.clientX;
       downY = e.clientY;
+      const state = useSlicerStore.getState();
+      if (e.button === 0 && state.viewMode === 'single' && state.activeTool === 'paint-split') {
+        const rect = renderer.domElement.getBoundingClientRect();
+        const mouse = new THREE.Vector2(
+          ((e.clientX - rect.left) / rect.width) * 2 - 1,
+          -((e.clientY - rect.top) / rect.height) * 2 + 1
+        );
+        const raycaster = new THREE.Raycaster();
+        raycaster.setFromCamera(mouse, camera);
+        const hits = raycaster.intersectObjects(pickablesRef.current.models, false);
+        if (hits.length > 0) {
+          const hit = hits[0];
+          const mid = hit.object.userData.modelId as string;
+          if (e.shiftKey && hit.faceIndex != null) {
+            // Shift+Click on a painted region toggles it for merging!
+            const arr = getPaintRegions(mid);
+            if (arr && hit.faceIndex < arr.length) {
+              state.toggleSelectPaintRegion(arr[hit.faceIndex]);
+            }
+            return;
+          }
+          isPaintingStroke = true;
+          orbit.enabled = false;
+          if (mid) {
+            state.paintAtWorldPoint(mid, [hit.point.x, hit.point.y, hit.point.z]);
+          }
+        }
+      }
     };
 
     const onPointerUp = (e: PointerEvent) => {
+      if (isPaintingStroke) {
+        isPaintingStroke = false;
+        orbit.enabled = true;
+        return;
+      }
       if (e.button !== 0) return;
       if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5) return;
 
@@ -820,6 +910,7 @@ export const Viewport3D: React.FC = () => {
         overhangAngleDeg,
         selectedModelIds,
         isActive ? selectedSupportIds : [],
+        selectedPaintRegions,
         xrayMode,
         clippingPlane
       );
@@ -857,6 +948,8 @@ export const Viewport3D: React.FC = () => {
     selectedModelId,
     selectedModelIds,
     selectedSupportIds,
+    selectedPaintRegions,
+    paintVersion,
     showOverhangHeatmap,
     showBuildVolume,
     xrayMode,
@@ -908,7 +1001,10 @@ export const Viewport3D: React.FC = () => {
       <div
         ref={containerRef}
         className={`w-full h-full ${
-          activeTool === 'add-support' || activeTool === 'delete-support' || activeTool === 'add-hole'
+          activeTool === 'add-support' ||
+          activeTool === 'delete-support' ||
+          activeTool === 'add-hole' ||
+          activeTool === 'paint-split'
             ? 'cursor-crosshair'
             : ''
         }`}
@@ -978,6 +1074,11 @@ export const Viewport3D: React.FC = () => {
       </div>
 
       {/* Mode Banner */}
+      {activeTool === 'paint-split' && (
+        <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-full bg-fuchsia-500/25 border border-fuchsia-400/60 text-fuchsia-100 text-xs font-medium backdrop-blur">
+          Arraste sobre a peça para pintar • Shift+Clique em regiões para selecionar e unificar
+        </div>
+      )}
       {activeTool === 'add-hole' && (
         <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-full bg-violet-500/20 border border-violet-400/50 text-violet-200 text-xs font-medium backdrop-blur">
           Clique na superfície da peça para perfurar um furo de drenagem

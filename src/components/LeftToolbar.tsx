@@ -14,6 +14,7 @@ import {
   CircleDot,
   Eye,
   Compass,
+  Paintbrush,
 } from 'lucide-react';
 import { useSlicerStore } from '../store/useSlicerStore';
 import { ActiveTool } from '../types/slicer';
@@ -140,6 +141,13 @@ export const LeftToolbar: React.FC = () => {
         active={activeTool === 'add-hole'}
         accent="amber"
         onClick={() => setTool(activeTool === 'add-hole' ? 'select' : 'add-hole')}
+      />
+      <ToolBtn
+        icon={<Paintbrush className="w-4 h-4" />}
+        label="Pincel de Divisão / Paint-to-Split (P)"
+        active={activeTool === 'paint-split'}
+        accent="rose"
+        onClick={() => setTool(activeTool === 'paint-split' ? 'select' : 'paint-split')}
       />
 
       <div className="w-7 h-px bg-slate-800 my-1" />

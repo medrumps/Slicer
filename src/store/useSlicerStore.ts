@@ -29,6 +29,13 @@ import { cutModelWithKey } from '../engine/cutEngine';
 import { computeCompactNesting } from '../engine/nestingEngine';
 import { exportProjectToFile, importProjectFromFile } from '../engine/projectIO';
 import { buildFallenAngelProject } from '../engine/fallenAngelLoader';
+import {
+  autoSegmentModel,
+  clearPaintRegions,
+  mergePaintedRegions,
+  paintModelAtWorldPoint,
+  splitModelByPaintedRegions,
+} from '../engine/paintSplitEngine';
 import * as THREE from 'three';
 import {
   computeSupportStats,
@@ -279,6 +286,11 @@ interface SlicerState {
   hollowQuality: 'fast' | 'medium' | 'high';
   drainHoleDiameterMm: number;
   drainHoleDepthMm: number;
+  paintBrushRadiusMm: number;
+  paintActiveRegion: number;
+  paintAutoCount: number;
+  selectedPaintRegions: number[];
+  paintVersion: number;
   statusMessage: string | null;
   loadingBanner: string | null;
   historyPast: HistorySnapshot[];
@@ -291,6 +303,17 @@ interface SlicerState {
   loadProject: (file: File) => Promise<void>;
   loadFallenAngelChallenge: () => Promise<void>;
   cutSelectedModel: (cutPercent: number, addPin: boolean, sendTopToNewPlate: boolean) => void;
+  setPaintParams: (patch: {
+    paintBrushRadiusMm?: number;
+    paintActiveRegion?: number;
+    paintAutoCount?: number;
+  }) => void;
+  toggleSelectPaintRegion: (regionId: number) => void;
+  paintAtWorldPoint: (modelId: string, point: Vec3) => void;
+  autoPaintSelectedModel: () => void;
+  mergeSelectedPaintRegions: () => void;
+  splitPaintedSelectedModel: (sendToNewPlates: boolean) => void;
+  clearPaintSelectedModel: () => void;
   addSupportsAtWorldPoints: (points: Vec3[]) => void;
   setPrinter: (printerId: string) => void;
   updatePrintSettings: (patch: Partial<PrintSettings>) => void;
@@ -375,6 +398,11 @@ export const useSlicerStore = create<SlicerState>((set, get) => ({
   hollowQuality: 'medium',
   drainHoleDiameterMm: 3.5,
   drainHoleDepthMm: 6.0,
+  paintBrushRadiusMm: 6.0,
+  paintActiveRegion: 1,
+  paintAutoCount: 4,
+  selectedPaintRegions: [],
+  paintVersion: 0,
   statusMessage: 'Creality LD-002H carregada • 2 placas prontas para teste',
   loadingBanner: null,
   historyPast: [],
@@ -555,6 +583,175 @@ export const useSlicerStore = create<SlicerState>((set, get) => ({
         historyPast: [...s.historyPast, snap].slice(-30),
         historyFuture: [],
         statusMessage: `Peça dividida em ${cutPercent}%${addPin ? ' com pino de encaixe' : ''} na placa atual`,
+      };
+    }),
+
+  setPaintParams: (patch) => set((s) => ({ ...s, ...patch })),
+
+  toggleSelectPaintRegion: (regionId) =>
+    set((s) => {
+      const exists = s.selectedPaintRegions.includes(regionId);
+      return {
+        selectedPaintRegions: exists
+          ? s.selectedPaintRegions.filter((id) => id !== regionId)
+          : [...s.selectedPaintRegions, regionId],
+      };
+    }),
+
+  paintAtWorldPoint: (modelId, point) =>
+    set((s) => {
+      const plate = s.plates.find((p) => p.id === s.activePlateId);
+      const model = plate?.models.find((m) => m.id === modelId);
+      if (!model) return s;
+      const changed = paintModelAtWorldPoint(
+        model,
+        point,
+        s.paintBrushRadiusMm,
+        s.paintActiveRegion
+      );
+      if (!changed) return s;
+      return { paintVersion: s.paintVersion + 1 };
+    }),
+
+  autoPaintSelectedModel: () =>
+    set((s) => {
+      const plate = s.plates.find((p) => p.id === s.activePlateId);
+      const model = plate?.models.find((m) => m.id === s.selectedModelId);
+      if (!model) return { statusMessage: 'Selecione um modelo para aplicar Pintura Automática' };
+      const regions = autoSegmentModel(model, s.paintAutoCount);
+      return {
+        activeTool: 'paint-split',
+        selectedPaintRegions: [],
+        paintVersion: s.paintVersion + 1,
+        statusMessage: `Pintura Automática dividiu "${model.name}" em ${regions.length} regiões — clique nas cores para unificar ou separar!`,
+      };
+    }),
+
+  mergeSelectedPaintRegions: () =>
+    set((s) => {
+      if (!s.selectedModelId || s.selectedPaintRegions.length < 2) return s;
+      const targetId = mergePaintedRegions(s.selectedModelId, s.selectedPaintRegions);
+      if (targetId === null) return s;
+      return {
+        selectedPaintRegions: [targetId],
+        paintActiveRegion: targetId,
+        paintVersion: s.paintVersion + 1,
+        statusMessage: `${s.selectedPaintRegions.length} regiões unificadas em uma única cor (Parte ${targetId + 1})!`,
+      };
+    }),
+
+  splitPaintedSelectedModel: (sendToNewPlates) =>
+    set((s) => {
+      const plate = s.plates.find((p) => p.id === s.activePlateId);
+      const model = plate?.models.find((m) => m.id === s.selectedModelId);
+      if (!plate || !model) return { statusMessage: 'Selecione um modelo pintado para separar' };
+
+      const parts = splitModelByPaintedRegions(model);
+      if (parts.length < 2) {
+        return {
+          statusMessage:
+            'Pinte pelo menos 2 cores diferentes (ou clique em Pintura Automática) antes de separar.',
+        };
+      }
+
+      const snap: HistorySnapshot = {
+        plates: clonePlatesForHistory(s.plates),
+        activePlateId: s.activePlateId,
+      };
+
+      const createdModels: ModelInstance[] = parts.map((part, idx) => {
+        const geoId = uid('geo_paint_part');
+        registerGeometry(geoId, part.geometry);
+        const offsetX = sendToNewPlates ? 0 : (idx - (parts.length - 1) / 2) * (part.size[0] + 6);
+        return {
+          id: uid('mdl'),
+          name: part.name,
+          geometryId: geoId,
+          originalGeometryId: geoId,
+          position: [offsetX, part.size[1] / 2, 0] as Vec3,
+          rotation: [0, 0, 0] as Vec3,
+          scale: [1, 1, 1] as Vec3,
+          baseVolumeMm3: part.volumeMm3,
+          originalVolumeMm3: part.volumeMm3,
+          baseSize: part.size,
+          color: part.color,
+          hollow: defaultHollow(),
+          drainHoles: [],
+        };
+      });
+
+      clearPaintRegions(model.id);
+      const cleanedSup = removeSupportsForModel(plate, model.id, s.supportSettings);
+
+      if (sendToNewPlates && createdModels.length > 1) {
+        const firstPart = createdModels[0];
+        const extraPlates: Plate[] = createdModels.slice(1).map((cm, idx) => ({
+          id: uid('plate'),
+          name: `Placa ${s.plates.length + idx + 1} — ${cm.name}`,
+          models: [cm],
+          supports: [],
+          trunks: [],
+          braces: [],
+          unifiedRaft: s.supportSettings.enableUnifiedRaft,
+          raftThicknessMm: s.supportSettings.raftThicknessMm,
+          supportStats: emptyStats(),
+        }));
+
+        const nextPlates = [
+          ...s.plates.map((p) =>
+            p.id === s.activePlateId
+              ? {
+                  ...p,
+                  ...cleanedSup,
+                  models: [...p.models.filter((m) => m.id !== model.id), firstPart],
+                }
+              : p
+          ),
+          ...extraPlates,
+        ];
+
+        return {
+          plates: nextPlates,
+          activeTool: 'select',
+          selectedModelId: firstPart.id,
+          selectedModelIds: [firstPart.id],
+          selectedPaintRegions: [],
+          paintVersion: s.paintVersion + 1,
+          historyPast: [...s.historyPast, snap].slice(-30),
+          historyFuture: [],
+          statusMessage: `"${model.name}" separado em ${createdModels.length} partes pintadas e distribuído em novas placas!`,
+        };
+      }
+
+      return {
+        plates: s.plates.map((p) =>
+          p.id === s.activePlateId
+            ? {
+                ...p,
+                ...cleanedSup,
+                models: [...p.models.filter((m) => m.id !== model.id), ...createdModels],
+              }
+            : p
+        ),
+        activeTool: 'select',
+        selectedModelId: createdModels[0]?.id ?? null,
+        selectedModelIds: createdModels[0] ? [createdModels[0].id] : [],
+        selectedPaintRegions: [],
+        paintVersion: s.paintVersion + 1,
+        historyPast: [...s.historyPast, snap].slice(-30),
+        historyFuture: [],
+        statusMessage: `"${model.name}" separado em ${createdModels.length} peças independentes na placa!`,
+      };
+    }),
+
+  clearPaintSelectedModel: () =>
+    set((s) => {
+      if (!s.selectedModelId) return s;
+      clearPaintRegions(s.selectedModelId);
+      return {
+        selectedPaintRegions: [],
+        paintVersion: s.paintVersion + 1,
+        statusMessage: 'Pintura de divisão removida do modelo',
       };
     }),
 

@@ -302,6 +302,7 @@ export type ActiveTool =
   | 'scale'
   | 'add-support'
   | 'delete-support'
-  | 'add-hole';
+  | 'add-hole'
+  | 'paint-split';
 
 export type ViewMode = 'single' | 'overview';

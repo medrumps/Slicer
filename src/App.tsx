@@ -43,6 +43,8 @@ export const App: React.FC = () => {
         state.setActiveTool(state.activeTool === 'add-support' ? 'select' : 'add-support');
       else if (k === 'x')
         state.setActiveTool(state.activeTool === 'delete-support' ? 'select' : 'delete-support');
+      else if (k === 'p')
+        state.setActiveTool(state.activeTool === 'paint-split' ? 'select' : 'paint-split');
       else if (e.key === 'Delete' || e.key === 'Backspace') {
         if (state.selectedSupportIds.length > 0) {
           state.selectedSupportIds.forEach((id) => state.deleteSupportById(id));
