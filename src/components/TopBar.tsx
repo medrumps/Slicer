@@ -216,15 +216,17 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenSlice }) => {
           </button>
           {demoMenuOpen && (
             <div className="absolute right-0 mt-1 w-60 rounded-lg bg-[#181d2c] border border-slate-700 shadow-xl py-1 z-50">
-              <button
-                onClick={() => {
-                  setDemoMenuOpen(false);
-                  loadFallenAngelChallenge();
-                }}
-                className="w-full text-left px-3 py-2 text-xs font-semibold text-amber-300 hover:bg-slate-700/70 border-b border-slate-700/70 cursor-pointer"
-              >
-                ★ Fallen Angel 250mm (9 peças / 5 placas)
-              </button>
+              {import.meta.env.DEV && (
+                <button
+                  onClick={() => {
+                    setDemoMenuOpen(false);
+                    loadFallenAngelChallenge();
+                  }}
+                  className="w-full text-left px-3 py-2 text-xs font-semibold text-amber-300 hover:bg-slate-700/70 border-b border-slate-700/70 cursor-pointer"
+                >
+                  ★ Fallen Angel 250mm (9 peças / 5 placas)
+                </button>
+              )}
               <button
                 onClick={() => {
                   addDemoModel('miniature-bust');
