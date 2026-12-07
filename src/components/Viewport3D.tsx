@@ -21,7 +21,7 @@ function buildPlateStageGroup(
   showBuildVolume: boolean,
   showOverhangHeatmap: boolean,
   overhangAngleDeg: number,
-  selectedModelId: string | null,
+  selectedModelIds: string[],
   selectedSupportIds: string[],
   xrayMode: boolean,
   clippingPlane: THREE.Plane | null
@@ -105,12 +105,13 @@ function buildPlateStageGroup(
   const modelMeshes = new Map<string, THREE.Mesh>();
   const pickableModels: THREE.Object3D[] = [];
   const oobModelIds = new Set(getPlateOutOfBoundsViolations(plate, printer).map((v) => v.modelId));
+  const selectedModelSet = new Set(selectedModelIds);
 
   for (const m of plate.models) {
     const baseGeo = getGeometry(m.geometryId);
     if (!baseGeo) continue;
 
-    const isSelected = isActive && m.id === selectedModelId;
+    const isSelected = selectedModelSet.has(m.id);
     const isOob = oobModelIds.has(m.id);
     const renderGeo = showOverhangHeatmap
       ? buildOverhangColoredGeometry(baseGeo, overhangAngleDeg, m.rotation, m.scale)
@@ -424,7 +425,9 @@ export const Viewport3D: React.FC = () => {
   const printer = useSlicerStore((s) => s.printer);
   const viewMode = useSlicerStore((s) => s.viewMode);
   const activeTool = useSlicerStore((s) => s.activeTool);
+  const selectionMode = useSlicerStore((s) => s.selectionMode);
   const selectedModelId = useSlicerStore((s) => s.selectedModelId);
+  const selectedModelIds = useSlicerStore((s) => s.selectedModelIds);
   const selectedSupportIds = useSlicerStore((s) => s.selectedSupportIds);
   const showOverhangHeatmap = useSlicerStore((s) => s.showOverhangHeatmap);
   const showBuildVolume = useSlicerStore((s) => s.showBuildVolume);
@@ -639,8 +642,19 @@ export const Viewport3D: React.FC = () => {
 
       const state = useSlicerStore.getState();
 
-      // Overview mode: click any plate to activate it
+      // Overview mode: in Multi mode (or Shift+click), clicking a model toggles cross-plate selection!
+      // Clicking a plate floor (or a model in Single mode) switches to that plate.
       if (state.viewMode === 'overview') {
+        if (state.selectionMode === 'multi' || e.shiftKey || e.ctrlKey) {
+          const modHits = raycaster.intersectObjects(pickablesRef.current.models, false);
+          if (modHits.length > 0) {
+            const mid = modHits[0].object.userData.modelId as string | undefined;
+            if (mid) {
+              state.selectModel(mid, true);
+              return;
+            }
+          }
+        }
         const hits = raycaster.intersectObjects([
           ...pickablesRef.current.models,
           ...pickablesRef.current.floors,
@@ -707,7 +721,7 @@ export const Viewport3D: React.FC = () => {
       if (modHits.length > 0) {
         const mid = modHits[0].object.userData.modelId as string | undefined;
         if (mid) {
-          state.selectModel(mid);
+          state.selectModel(mid, e.shiftKey || e.ctrlKey);
           state.clearSupportSelection();
           return;
         }
@@ -804,7 +818,7 @@ export const Viewport3D: React.FC = () => {
         showBuildVolume,
         showOverhangHeatmap,
         overhangAngleDeg,
-        selectedModelId,
+        selectedModelIds,
         isActive ? selectedSupportIds : [],
         xrayMode,
         clippingPlane
@@ -841,6 +855,7 @@ export const Viewport3D: React.FC = () => {
     viewMode,
     activeTool,
     selectedModelId,
+    selectedModelIds,
     selectedSupportIds,
     showOverhangHeatmap,
     showBuildVolume,
@@ -875,7 +890,10 @@ export const Viewport3D: React.FC = () => {
   };
 
   const activePlate = plates.find((p) => p.id === activePlateId);
-  const selectedModel = activePlate?.models.find((m) => m.id === selectedModelId) ?? null;
+  const selectedModel =
+    activePlate?.models.find((m) => m.id === selectedModelId) ??
+    plates.flatMap((p) => p.models).find((m) => m.id === selectedModelId) ??
+    null;
 
   return (
     <div
@@ -896,9 +914,48 @@ export const Viewport3D: React.FC = () => {
         }`}
       />
 
-      {/* Selection Status Indicator Pill (Top-Left) */}
+      {/* Selection Status & Single/Multi Toggle (Top-Left) */}
       <div className="absolute top-3 left-3 z-10 flex items-center gap-2">
-        {selectedModel ? (
+        <div className="flex rounded-lg bg-[#121622]/90 border border-slate-700/80 p-0.5 text-[11px] font-semibold backdrop-blur">
+          <button
+            onClick={() => useSlicerStore.getState().setSelectionMode('single')}
+            className={`px-2 py-1 rounded-md transition cursor-pointer ${
+              selectionMode === 'single'
+                ? 'bg-sky-500 text-slate-950'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Single
+          </button>
+          <button
+            onClick={() => useSlicerStore.getState().setSelectionMode('multi')}
+            className={`px-2 py-1 rounded-md transition cursor-pointer ${
+              selectionMode === 'multi'
+                ? 'bg-amber-400 text-slate-950'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+            title="Multi-seleção através de várias placas (muda escala de todas as peças juntas)"
+          >
+            Multi
+          </button>
+        </div>
+
+        {selectedModelIds.length > 1 ? (
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-amber-500/20 border border-amber-400/60 text-amber-100 text-xs font-medium backdrop-blur shadow-sm shadow-amber-500/20">
+            <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+            <span>
+              <strong className="text-white">{selectedModelIds.length} peças</strong> selecionadas
+              (Multi-Placas)
+            </span>
+            <button
+              onClick={() => useSlicerStore.getState().selectModel(null)}
+              title="Limpar seleção"
+              className="ml-1 px-1.5 py-0.5 rounded bg-amber-950/60 hover:bg-amber-900 text-[10px] text-amber-200 cursor-pointer"
+            >
+              ×
+            </button>
+          </div>
+        ) : selectedModel ? (
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-sky-500/20 border border-sky-400/60 text-sky-100 text-xs font-medium backdrop-blur shadow-sm shadow-sky-500/20">
             <span className="w-2 h-2 rounded-full bg-sky-400 animate-pulse" />
             <span>

@@ -267,7 +267,9 @@ interface SlicerState {
   activePlateId: string;
   viewMode: ViewMode;
   activeTool: ActiveTool;
+  selectionMode: 'single' | 'multi';
   selectedModelId: string | null;
+  selectedModelIds: string[];
   selectedSupportIds: string[];
   showOverhangHeatmap: boolean;
   showBuildVolume: boolean;
@@ -297,7 +299,11 @@ interface SlicerState {
   setActivePlate: (plateId: string) => void;
   setViewMode: (mode: ViewMode) => void;
   setActiveTool: (tool: ActiveTool) => void;
-  selectModel: (modelId: string | null) => void;
+  setSelectionMode: (mode: 'single' | 'multi') => void;
+  selectModel: (modelId: string | null, multi?: boolean) => void;
+  selectAllModelsAllPlates: () => void;
+  scaleSelectedModelsByFactor: (fx: number, fy: number, fz: number) => void;
+  setSelectedModelsUniformScale: (scaleVal: number) => void;
   toggleSelectSupport: (supportId: string, multi: boolean) => void;
   clearSupportSelection: () => void;
   toggleOverhangHeatmap: () => void;
@@ -357,7 +363,9 @@ export const useSlicerStore = create<SlicerState>((set, get) => ({
   activePlateId: initial.activePlateId,
   viewMode: 'single',
   activeTool: 'select',
+  selectionMode: 'single',
   selectedModelId: initial.plates[0].models[0]?.id ?? null,
+  selectedModelIds: initial.plates[0].models[0]?.id ? [initial.plates[0].models[0].id] : [],
   selectedSupportIds: [],
   showOverhangHeatmap: false,
   showBuildVolume: true,
@@ -649,10 +657,18 @@ export const useSlicerStore = create<SlicerState>((set, get) => ({
   setActivePlate: (plateId) =>
     set((s) => {
       const plate = s.plates.find((p) => p.id === plateId);
+      const firstId = plate?.models[0]?.id ?? null;
       return {
         activePlateId: plateId,
         viewMode: 'single',
-        selectedModelId: plate?.models[0]?.id ?? null,
+        selectedModelId: firstId,
+        // Keep cross-plate multi-selection intact when in multi mode!
+        selectedModelIds:
+          s.selectionMode === 'multi'
+            ? s.selectedModelIds
+            : firstId
+            ? [firstId]
+            : [],
         selectedSupportIds: [],
       };
     }),
@@ -661,7 +677,169 @@ export const useSlicerStore = create<SlicerState>((set, get) => ({
 
   setActiveTool: (tool) => set({ activeTool: tool }),
 
-  selectModel: (modelId) => set({ selectedModelId: modelId }),
+  setSelectionMode: (mode) =>
+    set((s) => ({
+      selectionMode: mode,
+      selectedModelIds:
+        mode === 'single'
+          ? s.selectedModelId
+            ? [s.selectedModelId]
+            : []
+          : s.selectedModelIds.length > 0
+          ? s.selectedModelIds
+          : s.selectedModelId
+          ? [s.selectedModelId]
+          : [],
+      statusMessage:
+        mode === 'multi'
+          ? 'Modo Multi-Seleção ativo — clique em peças de qualquer placa para selecionar juntas'
+          : 'Modo Seleção Única (Single) ativo',
+    })),
+
+  selectModel: (modelId, multi = false) =>
+    set((s) => {
+      if (!modelId) {
+        return { selectedModelId: null, selectedModelIds: [] };
+      }
+      const isMulti = multi || s.selectionMode === 'multi';
+      if (!isMulti) {
+        return { selectedModelId: modelId, selectedModelIds: [modelId] };
+      }
+      const exists = s.selectedModelIds.includes(modelId);
+      const nextIds = exists
+        ? s.selectedModelIds.filter((id) => id !== modelId)
+        : [...s.selectedModelIds, modelId];
+      return {
+        selectedModelIds: nextIds,
+        selectedModelId: exists ? nextIds[nextIds.length - 1] ?? null : modelId,
+      };
+    }),
+
+  selectAllModelsAllPlates: () =>
+    set((s) => {
+      const allIds = s.plates.flatMap((p) => p.models.map((m) => m.id));
+      return {
+        selectionMode: 'multi',
+        selectedModelIds: allIds,
+        selectedModelId: s.selectedModelId ?? allIds[0] ?? null,
+        statusMessage: `${allIds.length} peça(s) selecionadas em ${s.plates.length} placa(s) — alterações de escala aplicam em todas`,
+      };
+    }),
+
+  scaleSelectedModelsByFactor: (fx, fy, fz) =>
+    set((s) => {
+      const targetIds = new Set(
+        s.selectedModelIds.length > 0
+          ? s.selectedModelIds
+          : s.selectedModelId
+          ? [s.selectedModelId]
+          : []
+      );
+      if (targetIds.size === 0) return s;
+
+      const snap: HistorySnapshot = {
+        plates: clonePlatesForHistory(s.plates),
+        activePlateId: s.activePlateId,
+      };
+
+      let affectedCount = 0;
+      const nextPlates = s.plates.map((p) => {
+        let plateChanged = false;
+        let updatedPlate: Plate = p;
+        const nextModels = p.models.map((m) => {
+          if (!targetIds.has(m.id)) return m;
+          plateChanged = true;
+          affectedCount++;
+          const nextScale: Vec3 = [
+            Math.max(0.05, Math.min(20, m.scale[0] * fx)),
+            Math.max(0.05, Math.min(20, m.scale[1] * fy)),
+            Math.max(0.05, Math.min(20, m.scale[2] * fz)),
+          ];
+          const safePos = clampPositionAbovePlate(
+            m.geometryId,
+            m.position,
+            m.rotation,
+            nextScale,
+            0
+          );
+          if (updatedPlate.supports.some((sup) => sup.modelId === m.id)) {
+            updatedPlate = {
+              ...updatedPlate,
+              ...removeSupportsForModel(updatedPlate, m.id, s.supportSettings),
+            };
+          }
+          return { ...m, scale: nextScale, position: safePos };
+        });
+        return plateChanged ? { ...updatedPlate, models: nextModels } : p;
+      });
+
+      return {
+        plates: nextPlates,
+        historyPast: [...s.historyPast, snap].slice(-30),
+        historyFuture: [],
+        selectedSupportIds: [],
+        statusMessage:
+          affectedCount > 1
+            ? `Escala sincronizada aplicada em ${affectedCount} peças em múltiplas placas (Ctrl+Z para desfazer)`
+            : 'Escala da peça atualizada',
+      };
+    }),
+
+  setSelectedModelsUniformScale: (scaleVal) =>
+    set((s) => {
+      const clamped = Math.max(0.05, Math.min(20, scaleVal));
+      const targetIds = new Set(
+        s.selectedModelIds.length > 0
+          ? s.selectedModelIds
+          : s.selectedModelId
+          ? [s.selectedModelId]
+          : []
+      );
+      if (targetIds.size === 0) return s;
+
+      const snap: HistorySnapshot = {
+        plates: clonePlatesForHistory(s.plates),
+        activePlateId: s.activePlateId,
+      };
+
+      let affectedCount = 0;
+      const nextPlates = s.plates.map((p) => {
+        let plateChanged = false;
+        let updatedPlate: Plate = p;
+        const nextModels = p.models.map((m) => {
+          if (!targetIds.has(m.id)) return m;
+          plateChanged = true;
+          affectedCount++;
+          const nextScale: Vec3 = [clamped, clamped, clamped];
+          const safePos = clampPositionAbovePlate(
+            m.geometryId,
+            m.position,
+            m.rotation,
+            nextScale,
+            0
+          );
+          if (updatedPlate.supports.some((sup) => sup.modelId === m.id)) {
+            updatedPlate = {
+              ...updatedPlate,
+              ...removeSupportsForModel(updatedPlate, m.id, s.supportSettings),
+            };
+          }
+          return { ...m, scale: nextScale, position: safePos };
+        });
+        return plateChanged ? { ...updatedPlate, models: nextModels } : p;
+      });
+
+      return {
+        plates: nextPlates,
+        historyPast: [...s.historyPast, snap].slice(-30),
+        historyFuture: [],
+        selectedSupportIds: [],
+        statusMessage:
+          affectedCount > 1
+            ? `Escala ${Math.round(clamped * 100)}% aplicada em ${affectedCount} peças simultaneamente`
+            : `Escala ajustada para ${Math.round(clamped * 100)}%`,
+      };
+    }),
 
   toggleSelectSupport: (supportId, multi) =>
     set((s) => {

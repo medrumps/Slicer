@@ -48,7 +48,9 @@ export const RightPanel: React.FC = () => {
   const supportSettings = useSlicerStore((s) => s.supportSettings);
   const plates = useSlicerStore((s) => s.plates);
   const activePlateId = useSlicerStore((s) => s.activePlateId);
+  const selectionMode = useSlicerStore((s) => s.selectionMode);
   const selectedModelId = useSlicerStore((s) => s.selectedModelId);
+  const selectedModelIds = useSlicerStore((s) => s.selectedModelIds);
   const selectedSupportIds = useSlicerStore((s) => s.selectedSupportIds);
   const activeTool = useSlicerStore((s) => s.activeTool);
   const xrayMode = useSlicerStore((s) => s.xrayMode);
@@ -59,6 +61,11 @@ export const RightPanel: React.FC = () => {
 
   const setActivePlate = useSlicerStore((s) => s.setActivePlate);
   const setActiveTool = useSlicerStore((s) => s.setActiveTool);
+  const setSelectionMode = useSlicerStore((s) => s.setSelectionMode);
+  const selectModel = useSlicerStore((s) => s.selectModel);
+  const selectAllModelsAllPlates = useSlicerStore((s) => s.selectAllModelsAllPlates);
+  const scaleSelectedModelsByFactor = useSlicerStore((s) => s.scaleSelectedModelsByFactor);
+  const setSelectedModelsUniformScale = useSlicerStore((s) => s.setSelectedModelsUniformScale);
   const setPrinter = useSlicerStore((s) => s.setPrinter);
   const updatePrintSettings = useSlicerStore((s) => s.updatePrintSettings);
   const updateSupportSettings = useSlicerStore((s) => s.updateSupportSettings);
@@ -83,7 +90,10 @@ export const RightPanel: React.FC = () => {
   const cutSelectedModel = useSlicerStore((s) => s.cutSelectedModel);
 
   const activePlate = plates.find((p) => p.id === activePlateId) ?? plates[0];
-  const selectedModel = activePlate?.models.find((m) => m.id === selectedModelId) ?? null;
+  const selectedModel =
+    activePlate?.models.find((m) => m.id === selectedModelId) ??
+    plates.flatMap((p) => p.models).find((m) => m.id === selectedModelId) ??
+    null;
 
   // Real-time Multi-Plate Metrics
   const allMetrics = useMemo(
@@ -130,18 +140,12 @@ export const RightPanel: React.FC = () => {
     if (Math.abs(factor - 1) < 1e-4) return;
 
     if (lockProportion) {
-      updateModelTransform(selectedModel.id, {
-        scale: [
-          selectedModel.scale[0] * factor,
-          selectedModel.scale[1] * factor,
-          selectedModel.scale[2] * factor,
-        ],
-      });
+      scaleSelectedModelsByFactor(factor, factor, factor);
     } else {
-      const next: [number, number, number] = [...selectedModel.scale];
-      const threeIdx = axis === 'x' ? 0 : axis === 'y' ? 2 : 1;
-      next[threeIdx] *= factor;
-      updateModelTransform(selectedModel.id, { scale: next });
+      const fx = axis === 'x' ? factor : 1;
+      const fy = axis === 'z' ? factor : 1; // Three.js Y = printer Z height
+      const fz = axis === 'y' ? factor : 1; // Three.js Z = printer Y depth
+      scaleSelectedModelsByFactor(fx, fy, fz);
     }
   };
 
@@ -835,6 +839,94 @@ export const RightPanel: React.FC = () => {
 
         {tab === 'model' && (
           <>
+            {/* Single / Multi Cross-Plate Selection Controls */}
+            <div className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Modo de Seleção
+                </span>
+                <div className="flex rounded-md bg-slate-950 border border-slate-800 p-0.5 text-[10px] font-semibold">
+                  <button
+                    onClick={() => setSelectionMode('single')}
+                    className={`px-2 py-0.5 rounded transition cursor-pointer ${
+                      selectionMode === 'single'
+                        ? 'bg-sky-500 text-slate-950'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    Single
+                  </button>
+                  <button
+                    onClick={() => setSelectionMode('multi')}
+                    className={`px-2 py-0.5 rounded transition cursor-pointer ${
+                      selectionMode === 'multi'
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    Multi-Placas
+                  </button>
+                </div>
+              </div>
+
+              {selectionMode === 'multi' && (
+                <div className="space-y-1.5">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      onClick={selectAllModelsAllPlates}
+                      className="py-1 px-2 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-[11px] font-semibold cursor-pointer"
+                    >
+                      Todas ({totals.modelCount} peças)
+                    </button>
+                    <button
+                      onClick={() => selectModel(null)}
+                      className="py-1 px-2 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] cursor-pointer"
+                    >
+                      Limpar ({selectedModelIds.length})
+                    </button>
+                  </div>
+                  {/* Quick cross-plate checklist */}
+                  <div className="max-h-24 overflow-y-auto space-y-1 pr-0.5">
+                    {plates.map((pl) =>
+                      pl.models.map((m) => {
+                        const checked = selectedModelIds.includes(m.id);
+                        return (
+                          <label
+                            key={m.id}
+                            className={`flex items-center justify-between px-2 py-1 rounded text-[11px] cursor-pointer ${
+                              checked
+                                ? 'bg-amber-500/15 text-amber-100 border border-amber-400/30'
+                                : 'bg-slate-950/60 text-slate-400 hover:bg-slate-800/60 border border-transparent'
+                            }`}
+                          >
+                            <span className="flex items-center gap-1.5 truncate">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => selectModel(m.id, true)}
+                                className="accent-amber-400"
+                              />
+                              <span className="truncate">{m.name}</span>
+                            </span>
+                            <span className="text-[10px] text-slate-500 shrink-0 ml-1">
+                              {pl.name.split('—')[0].trim()}
+                            </span>
+                          </label>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {selectedModelIds.length > 1 && (
+              <div className="px-2.5 py-1.5 rounded-md bg-amber-500/15 border border-amber-400/40 text-[11px] text-amber-200">
+                <strong>{selectedModelIds.length} peças selecionadas:</strong> alterar Dimensões ou
+                Escala abaixo redimensiona todas proporcionalmente!
+              </div>
+            )}
+
             {!selectedModel ? (
               <div className="text-center py-8 text-xs text-slate-500">
                 Selecione um modelo no viewport 3D ou importe um arquivo .STL / .OBJ.
@@ -1029,9 +1121,7 @@ export const RightPanel: React.FC = () => {
                           </span>
                           {Math.abs(selectedModel.scale[0] - 1) > 0.01 && (
                             <button
-                              onClick={() =>
-                                updateModelTransform(selectedModel.id, { scale: [1, 1, 1] })
-                              }
+                              onClick={() => setSelectedModelsUniformScale(1)}
                               className="text-[10px] text-sky-400 hover:text-sky-300 cursor-pointer"
                             >
                               100%
@@ -1047,7 +1137,7 @@ export const RightPanel: React.FC = () => {
                         value={Math.min(3.0, Math.max(0.15, selectedModel.scale[0]))}
                         onChange={(e) => {
                           const v = Number(e.target.value);
-                          updateModelTransform(selectedModel.id, { scale: [v, v, v] });
+                          setSelectedModelsUniformScale(v);
                         }}
                         className="w-full accent-sky-500"
                       />
