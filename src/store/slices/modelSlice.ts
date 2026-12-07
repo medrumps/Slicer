@@ -1,0 +1,702 @@
+import { StateCreator } from 'zustand';
+import { ModelInstance, Plate, Vec3 } from '../../types/slicer';
+import {
+  clampPositionAbovePlate,
+  computeCenterYForBottom,
+  createDemoGeometry,
+  parseModelFile,
+  registerGeometry,
+} from '../../engine/geometryUtils';
+import { findOptimalOrientation } from '../../engine/orientEngine';
+import { cutModelWithKey } from '../../engine/cutEngine';
+import { computeCompactNesting } from '../../engine/nestingEngine';
+import { generateSmartSupportsForPlate } from '../../engine/supportEngine';
+import {
+  clonePlatesForHistory,
+  defaultHollow,
+  emptyStats,
+  HistorySnapshot,
+  MODEL_COLORS,
+  removeSupportsForModel,
+  SlicerState,
+  translateSupportsForModel,
+  uid,
+} from '../storeHelpers';
+
+export const createModelSlice: StateCreator<
+  SlicerState,
+  [],
+  [],
+  Pick<
+    SlicerState,
+    | 'setSelectionMode'
+    | 'selectModel'
+    | 'selectAllModelsAllPlates'
+    | 'scaleSelectedModelsByFactor'
+    | 'setSelectedModelsUniformScale'
+    | 'importFiles'
+    | 'addDemoModel'
+    | 'updateModelTransform'
+    | 'dropSelectedModelToBed'
+    | 'autoOrientSelectedModel'
+    | 'centerSelectedModel'
+    | 'duplicateSelectedModel'
+    | 'deleteSelectedModel'
+    | 'moveModelToPlate'
+    | 'autoArrangeActivePlate'
+    | 'cutSelectedModel'
+  >
+> = (set, get) => ({
+  setSelectionMode: (mode) =>
+    set((s) => ({
+      selectionMode: mode,
+      selectedModelIds:
+        mode === 'single'
+          ? s.selectedModelId
+            ? [s.selectedModelId]
+            : []
+          : s.selectedModelIds.length > 0
+          ? s.selectedModelIds
+          : s.selectedModelId
+          ? [s.selectedModelId]
+          : [],
+      statusMessage:
+        mode === 'multi'
+          ? 'Modo Multi-Seleção ativo — clique em peças de qualquer placa para selecionar juntas'
+          : 'Modo Seleção Única (Single) ativo',
+    })),
+
+  selectModel: (modelId, multi = false) =>
+    set((s) => {
+      if (!modelId) return { selectedModelId: null, selectedModelIds: [] };
+      const isMulti = multi || s.selectionMode === 'multi';
+      if (!isMulti) return { selectedModelId: modelId, selectedModelIds: [modelId] };
+      const exists = s.selectedModelIds.includes(modelId);
+      const nextIds = exists
+        ? s.selectedModelIds.filter((id) => id !== modelId)
+        : [...s.selectedModelIds, modelId];
+      return {
+        selectedModelIds: nextIds,
+        selectedModelId: exists ? nextIds[nextIds.length - 1] ?? null : modelId,
+      };
+    }),
+
+  selectAllModelsAllPlates: () =>
+    set((s) => {
+      const allIds = s.plates.flatMap((p) => p.models.map((m) => m.id));
+      return {
+        selectionMode: 'multi',
+        selectedModelIds: allIds,
+        selectedModelId: s.selectedModelId ?? allIds[0] ?? null,
+        statusMessage: `${allIds.length} peça(s) selecionadas em ${s.plates.length} placa(s) — alterações de escala aplicam em todas`,
+      };
+    }),
+
+  scaleSelectedModelsByFactor: (fx, fy, fz) =>
+    set((s) => {
+      const targetIds = new Set(
+        s.selectedModelIds.length > 0
+          ? s.selectedModelIds
+          : s.selectedModelId
+          ? [s.selectedModelId]
+          : []
+      );
+      if (targetIds.size === 0) return s;
+
+      const snap: HistorySnapshot = {
+        plates: clonePlatesForHistory(s.plates),
+        activePlateId: s.activePlateId,
+      };
+
+      let affectedCount = 0;
+      const nextPlates = s.plates.map((p) => {
+        let plateChanged = false;
+        let updatedPlate: Plate = p;
+        const nextModels = p.models.map((m) => {
+          if (!targetIds.has(m.id)) return m;
+          plateChanged = true;
+          affectedCount++;
+          const nextScale: Vec3 = [
+            Math.max(0.05, Math.min(20, m.scale[0] * fx)),
+            Math.max(0.05, Math.min(20, m.scale[1] * fy)),
+            Math.max(0.05, Math.min(20, m.scale[2] * fz)),
+          ];
+          const safePos = clampPositionAbovePlate(
+            m.geometryId,
+            m.position,
+            m.rotation,
+            nextScale,
+            0
+          );
+          if (updatedPlate.supports.some((sup) => sup.modelId === m.id)) {
+            updatedPlate = {
+              ...updatedPlate,
+              ...removeSupportsForModel(updatedPlate, m.id, s.supportSettings),
+            };
+          }
+          return { ...m, scale: nextScale, position: safePos };
+        });
+        return plateChanged ? { ...updatedPlate, models: nextModels } : p;
+      });
+
+      return {
+        plates: nextPlates,
+        historyPast: [...s.historyPast, snap].slice(-30),
+        historyFuture: [],
+        selectedSupportIds: [],
+        statusMessage:
+          affectedCount > 1
+            ? `Escala sincronizada aplicada em ${affectedCount} peças em múltiplas placas (Ctrl+Z para desfazer)`
+            : 'Escala da peça atualizada',
+      };
+    }),
+
+  setSelectedModelsUniformScale: (scaleVal) =>
+    set((s) => {
+      const clamped = Math.max(0.05, Math.min(20, scaleVal));
+      const targetIds = new Set(
+        s.selectedModelIds.length > 0
+          ? s.selectedModelIds
+          : s.selectedModelId
+          ? [s.selectedModelId]
+          : []
+      );
+      if (targetIds.size === 0) return s;
+
+      const snap: HistorySnapshot = {
+        plates: clonePlatesForHistory(s.plates),
+        activePlateId: s.activePlateId,
+      };
+
+      let affectedCount = 0;
+      const nextPlates = s.plates.map((p) => {
+        let plateChanged = false;
+        let updatedPlate: Plate = p;
+        const nextModels = p.models.map((m) => {
+          if (!targetIds.has(m.id)) return m;
+          plateChanged = true;
+          affectedCount++;
+          const nextScale: Vec3 = [clamped, clamped, clamped];
+          const safePos = clampPositionAbovePlate(
+            m.geometryId,
+            m.position,
+            m.rotation,
+            nextScale,
+            0
+          );
+          if (updatedPlate.supports.some((sup) => sup.modelId === m.id)) {
+            updatedPlate = {
+              ...updatedPlate,
+              ...removeSupportsForModel(updatedPlate, m.id, s.supportSettings),
+            };
+          }
+          return { ...m, scale: nextScale, position: safePos };
+        });
+        return plateChanged ? { ...updatedPlate, models: nextModels } : p;
+      });
+
+      return {
+        plates: nextPlates,
+        historyPast: [...s.historyPast, snap].slice(-30),
+        historyFuture: [],
+        selectedSupportIds: [],
+        statusMessage:
+          affectedCount > 1
+            ? `Escala ${Math.round(clamped * 100)}% aplicada em ${affectedCount} peças simultaneamente`
+            : `Escala ajustada para ${Math.round(clamped * 100)}%`,
+      };
+    }),
+
+  importFiles: async (files) => {
+    const fileArr = Array.from(files);
+    const { activePlateId, supportSettings } = get();
+
+    for (const file of fileArr) {
+      try {
+        const parsed = await parseModelFile(file);
+        const geoId = uid('geo');
+        registerGeometry(geoId, parsed.geometry);
+
+        set((s) => {
+          const plate = s.plates.find((p) => p.id === activePlateId);
+          const offset = (plate?.models.length ?? 0) * 16;
+          const newModel: ModelInstance = {
+            id: uid('mdl'),
+            name: parsed.name,
+            geometryId: geoId,
+            originalGeometryId: geoId,
+            position: [(offset % 40) - 10, parsed.size[1] / 2 + supportSettings.zLiftMm, 0],
+            rotation: [0, 0, 0],
+            scale: [1, 1, 1],
+            baseVolumeMm3: parsed.volumeMm3,
+            originalVolumeMm3: parsed.volumeMm3,
+            baseSize: parsed.size,
+            color: MODEL_COLORS[(plate?.models.length ?? 0) % MODEL_COLORS.length],
+            hollow: defaultHollow(),
+            drainHoles: [],
+          };
+          return {
+            plates: s.plates.map((p) =>
+              p.id === activePlateId ? { ...p, models: [...p.models, newModel] } : p
+            ),
+            selectedModelId: newModel.id,
+            selectedModelIds: [newModel.id],
+            statusMessage: `Importado: ${parsed.name} (${(parsed.volumeMm3 / 1000).toFixed(2)} mL)`,
+          };
+        });
+      } catch (err) {
+        set({
+          statusMessage: err instanceof Error ? err.message : 'Erro ao importar modelo',
+        });
+      }
+    }
+  },
+
+  addDemoModel: (kind) => {
+    const demo = createDemoGeometry(kind);
+    const geoId = uid('geo');
+    registerGeometry(geoId, demo.geometry);
+
+    set((s) => {
+      const plate = s.plates.find((p) => p.id === s.activePlateId);
+      const count = plate?.models.length ?? 0;
+      const lift = kind === 'calibration-cube' ? 0 : s.supportSettings.zLiftMm;
+      const offsetX = count === 0 ? 0 : (count % 2 === 0 ? -1 : 1) * Math.min(35, count * 18);
+
+      const newModel: ModelInstance = {
+        id: uid('mdl'),
+        name: demo.name,
+        geometryId: geoId,
+        originalGeometryId: geoId,
+        position: [offsetX, demo.size[1] / 2 + lift, 0],
+        rotation: [0, 0, 0],
+        scale: [1, 1, 1],
+        baseVolumeMm3: demo.volumeMm3,
+        originalVolumeMm3: demo.volumeMm3,
+        baseSize: demo.size,
+        color: MODEL_COLORS[count % MODEL_COLORS.length],
+        hollow: defaultHollow(),
+        drainHoles: [],
+      };
+
+      return {
+        plates: s.plates.map((p) =>
+          p.id === s.activePlateId ? { ...p, models: [...p.models, newModel] } : p
+        ),
+        selectedModelId: newModel.id,
+        selectedModelIds: [newModel.id],
+        statusMessage: `Adicionado modelo de teste: ${demo.name}`,
+      };
+    });
+  },
+
+  updateModelTransform: (modelId, patch) =>
+    set((s) => {
+      let removedSupportsMsg: string | null = null;
+      const nextPlates = s.plates.map((p) => {
+        if (p.id !== s.activePlateId) return p;
+        const prevModel = p.models.find((m) => m.id === modelId);
+        if (!prevModel) return p;
+
+        const nextPos = patch.position ?? prevModel.position;
+        const nextRot = patch.rotation ?? prevModel.rotation;
+        const nextScale = patch.scale ?? prevModel.scale;
+        const safePos = clampPositionAbovePlate(
+          prevModel.geometryId,
+          nextPos,
+          nextRot,
+          nextScale,
+          0
+        );
+
+        const rotChanged =
+          Math.abs(nextRot[0] - prevModel.rotation[0]) > 1e-4 ||
+          Math.abs(nextRot[1] - prevModel.rotation[1]) > 1e-4 ||
+          Math.abs(nextRot[2] - prevModel.rotation[2]) > 1e-4;
+        const scaleChanged =
+          Math.abs(nextScale[0] - prevModel.scale[0]) > 1e-4 ||
+          Math.abs(nextScale[1] - prevModel.scale[1]) > 1e-4 ||
+          Math.abs(nextScale[2] - prevModel.scale[2]) > 1e-4;
+
+        const models = p.models.map((m) =>
+          m.id === modelId ? { ...m, position: safePos, rotation: nextRot, scale: nextScale } : m
+        );
+
+        const hasSupports = p.supports.some((sup) => sup.modelId === modelId);
+        if ((rotChanged || scaleChanged) && hasSupports) {
+          removedSupportsMsg =
+            'Orientação/escala alterada — suportes da peça removidos automaticamente';
+          return {
+            ...p,
+            models,
+            ...removeSupportsForModel(p, modelId, s.supportSettings),
+          };
+        }
+
+        const dx = safePos[0] - prevModel.position[0];
+        const dy = safePos[1] - prevModel.position[1];
+        const dz = safePos[2] - prevModel.position[2];
+
+        return {
+          ...p,
+          models,
+          ...translateSupportsForModel(p, modelId, dx, dy, dz, s.supportSettings),
+        };
+      });
+
+      const snap: HistorySnapshot = {
+        plates: clonePlatesForHistory(s.plates),
+        activePlateId: s.activePlateId,
+      };
+      return {
+        plates: nextPlates,
+        historyPast: [...s.historyPast, snap].slice(-30),
+        historyFuture: [],
+        ...(removedSupportsMsg ? { statusMessage: removedSupportsMsg, selectedSupportIds: [] } : {}),
+      };
+    }),
+
+  dropSelectedModelToBed: (liftMm = 0) =>
+    set((s) => {
+      if (!s.selectedModelId) return s;
+      const safeLift = Math.max(0, liftMm);
+      return {
+        plates: s.plates.map((p) => {
+          if (p.id !== s.activePlateId) return p;
+          const prevModel = p.models.find((m) => m.id === s.selectedModelId);
+          if (!prevModel) return p;
+          const exactY = computeCenterYForBottom(
+            prevModel.geometryId,
+            prevModel.rotation,
+            prevModel.scale,
+            safeLift
+          );
+          const dy = exactY - prevModel.position[1];
+          const models = p.models.map((m) =>
+            m.id === s.selectedModelId
+              ? { ...m, position: [m.position[0], exactY, m.position[2]] as Vec3 }
+              : m
+          );
+          return {
+            ...p,
+            models,
+            ...translateSupportsForModel(p, prevModel.id, 0, dy, 0, s.supportSettings),
+          };
+        }),
+        statusMessage:
+          safeLift > 0
+            ? `Modelo (e suportes) elevados +${safeLift} mm acima da placa`
+            : 'Modelo apoiado exatamente sobre a placa (Z = 0)',
+      };
+    }),
+
+  autoOrientSelectedModel: (withSupports = false) =>
+    set((s) => {
+      const plate = s.plates.find((p) => p.id === s.activePlateId);
+      const model = plate?.models.find((m) => m.id === s.selectedModelId);
+      if (!plate || !model) {
+        return { statusMessage: 'Selecione um modelo para aplicar a rotação ideal' };
+      }
+
+      const result = findOptimalOrientation(model, s.supportSettings.overhangAngleDeg, s.printer);
+      if (!result) return s;
+
+      const targetBottom = withSupports
+        ? s.supportSettings.zLiftMm
+        : Math.max(s.supportSettings.zLiftMm, 0);
+      const exactY = computeCenterYForBottom(
+        model.geometryId,
+        result.rotation,
+        model.scale,
+        targetBottom
+      );
+
+      const updatedModels = plate.models.map((m) =>
+        m.id === model.id
+          ? {
+              ...m,
+              rotation: result.rotation,
+              position: [m.position[0], exactY, m.position[2]] as Vec3,
+            }
+          : m
+      );
+
+      if (withSupports) {
+        const supRes = generateSmartSupportsForPlate(updatedModels, s.supportSettings);
+        return {
+          plates: s.plates.map((p) =>
+            p.id === s.activePlateId
+              ? {
+                  ...p,
+                  models: updatedModels,
+                  supports: supRes.supports,
+                  trunks: supRes.trunks,
+                  braces: supRes.braces,
+                  unifiedRaft: s.supportSettings.enableUnifiedRaft,
+                  raftThicknessMm: s.supportSettings.raftThicknessMm,
+                  supportStats: supRes.stats,
+                }
+              : p
+          ),
+          selectedSupportIds: [],
+          statusMessage: `Rotação Ideal (${result.angleSummary}) + ${supRes.stats.totalSupports} suportes em ${supRes.stats.trunkCount} troncos (-${supRes.stats.savingsPercent.toFixed(0)}% resina)`,
+        };
+      }
+
+      const hadSupports = plate.supports.some((sup) => sup.modelId === model.id);
+      return {
+        plates: s.plates.map((p) =>
+          p.id === s.activePlateId
+            ? {
+                ...p,
+                models: updatedModels,
+                ...(hadSupports ? removeSupportsForModel(p, model.id, s.supportSettings) : {}),
+              }
+            : p
+        ),
+        selectedSupportIds: [],
+        statusMessage: hadSupports
+          ? `Rotação Ideal (${result.angleSummary}) • Suportes antigos removidos automaticamente`
+          : `Rotação Ideal aplicada (${result.angleSummary}) • Overhangs reduzidos em ${result.overhangReductionPct.toFixed(0)}%`,
+      };
+    }),
+
+  centerSelectedModel: () =>
+    set((s) => {
+      if (!s.selectedModelId) return s;
+      return {
+        plates: s.plates.map((p) => {
+          if (p.id !== s.activePlateId) return p;
+          const prev = p.models.find((m) => m.id === s.selectedModelId);
+          if (!prev) return p;
+          const dx = -prev.position[0];
+          const dz = -prev.position[2];
+          const models = p.models.map((m) =>
+            m.id === s.selectedModelId ? { ...m, position: [0, m.position[1], 0] as Vec3 } : m
+          );
+          return {
+            ...p,
+            models,
+            ...translateSupportsForModel(p, prev.id, dx, 0, dz, s.supportSettings),
+          };
+        }),
+      };
+    }),
+
+  duplicateSelectedModel: () =>
+    set((s) => {
+      const plate = s.plates.find((p) => p.id === s.activePlateId);
+      const src = plate?.models.find((m) => m.id === s.selectedModelId);
+      if (!src || !plate) return s;
+      const copy: ModelInstance = {
+        ...src,
+        id: uid('mdl'),
+        name: `${src.name} (2)`,
+        position: [
+          src.position[0] + src.baseSize[0] * src.scale[0] + 6,
+          src.position[1],
+          src.position[2],
+        ],
+      };
+      return {
+        plates: s.plates.map((p) =>
+          p.id === s.activePlateId ? { ...p, models: [...p.models, copy] } : p
+        ),
+        selectedModelId: copy.id,
+        selectedModelIds: [copy.id],
+      };
+    }),
+
+  deleteSelectedModel: () =>
+    set((s) => {
+      if (!s.selectedModelId) return s;
+      const targetId = s.selectedModelId;
+      return {
+        plates: s.plates.map((p) =>
+          p.id === s.activePlateId
+            ? {
+                ...p,
+                models: p.models.filter((m) => m.id !== targetId),
+                ...removeSupportsForModel(p, targetId, s.supportSettings),
+              }
+            : p
+        ),
+        selectedModelId: null,
+        selectedModelIds: s.selectedModelIds.filter((id) => id !== targetId),
+        selectedSupportIds: [],
+      };
+    }),
+
+  moveModelToPlate: (modelId, targetPlateId) =>
+    set((s) => {
+      if (targetPlateId === s.activePlateId) return s;
+      const srcPlate = s.plates.find((p) => p.id === s.activePlateId);
+      const model = srcPlate?.models.find((m) => m.id === modelId);
+      if (!model) return s;
+
+      return {
+        plates: s.plates.map((p) => {
+          if (p.id === s.activePlateId) {
+            return {
+              ...p,
+              models: p.models.filter((m) => m.id !== modelId),
+              ...removeSupportsForModel(p, modelId, s.supportSettings),
+            };
+          }
+          if (p.id === targetPlateId) {
+            return {
+              ...p,
+              models: [...p.models, { ...model, position: [0, model.position[1], 0] }],
+            };
+          }
+          return p;
+        }),
+        selectedModelId: null,
+        statusMessage: `Modelo movido para ${s.plates.find((p) => p.id === targetPlateId)?.name}`,
+      };
+    }),
+
+  autoArrangeActivePlate: () =>
+    set((s) => {
+      const plate = s.plates.find((p) => p.id === s.activePlateId);
+      if (!plate || plate.models.length === 0) return s;
+      const snap: HistorySnapshot = {
+        plates: clonePlatesForHistory(s.plates),
+        activePlateId: s.activePlateId,
+      };
+      const packed = computeCompactNesting(plate.models, s.printer, 4.5);
+
+      let updatedPlate: Plate = { ...plate };
+      const arranged = plate.models.map((m) => {
+        const nextPos = packed.get(m.id) ?? m.position;
+        const dx = nextPos[0] - m.position[0];
+        const dz = nextPos[2] - m.position[2];
+        const supPatch = translateSupportsForModel(
+          updatedPlate,
+          m.id,
+          dx,
+          0,
+          dz,
+          s.supportSettings
+        );
+        updatedPlate = { ...updatedPlate, ...supPatch };
+        return { ...m, position: nextPos };
+      });
+      updatedPlate = { ...updatedPlate, models: arranged };
+
+      return {
+        plates: s.plates.map((p) => (p.id === s.activePlateId ? updatedPlate : p)),
+        historyPast: [...s.historyPast, snap].slice(-30),
+        historyFuture: [],
+        statusMessage: 'Auto-Nesting 2D compacto aplicado (com suportes sincronizados)',
+      };
+    }),
+
+  cutSelectedModel: (cutPercent, addPin, sendTopToNewPlate) =>
+    set((s) => {
+      const plate = s.plates.find((p) => p.id === s.activePlateId);
+      const model = plate?.models.find((m) => m.id === s.selectedModelId);
+      if (!plate || !model) {
+        return { statusMessage: 'Selecione um modelo para cortar' };
+      }
+      const res = cutModelWithKey(model, cutPercent, addPin);
+      if (!res) {
+        return { statusMessage: 'Não foi possível dividir a malha nessa altura' };
+      }
+
+      const snap: HistorySnapshot = {
+        plates: clonePlatesForHistory(s.plates),
+        activePlateId: s.activePlateId,
+      };
+
+      const botGeoId = uid('geo_cut_bot');
+      const topGeoId = uid('geo_cut_top');
+      registerGeometry(botGeoId, res.bottom.geometry);
+      registerGeometry(topGeoId, res.top.geometry);
+
+      const botModel: ModelInstance = {
+        id: uid('mdl'),
+        name: `${model.name} (Base)`,
+        geometryId: botGeoId,
+        originalGeometryId: botGeoId,
+        position: [sendTopToNewPlate ? 0 : -res.bottom.size[0] * 0.6, res.bottom.size[1] / 2, 0],
+        rotation: [0, 0, 0],
+        scale: [1, 1, 1],
+        baseVolumeMm3: res.bottom.volumeMm3,
+        originalVolumeMm3: res.bottom.volumeMm3,
+        baseSize: res.bottom.size,
+        color: model.color,
+        hollow: defaultHollow(),
+        drainHoles: [],
+      };
+
+      const topModel: ModelInstance = {
+        id: uid('mdl'),
+        name: `${model.name} (Topo)`,
+        geometryId: topGeoId,
+        originalGeometryId: topGeoId,
+        position: [sendTopToNewPlate ? 0 : res.top.size[0] * 0.6 + 4, res.top.size[1] / 2, 0],
+        rotation: [0, 0, 0],
+        scale: [1, 1, 1],
+        baseVolumeMm3: res.top.volumeMm3,
+        originalVolumeMm3: res.top.volumeMm3,
+        baseSize: res.top.size,
+        color: MODEL_COLORS[(plate.models.length + 1) % MODEL_COLORS.length],
+        hollow: defaultHollow(),
+        drainHoles: [],
+      };
+
+      const cleanedSup = removeSupportsForModel(plate, model.id, s.supportSettings);
+
+      if (sendTopToNewPlate) {
+        const newPlate: Plate = {
+          id: uid('plate'),
+          name: `Placa ${s.plates.length + 1} (Topo)`,
+          models: [topModel],
+          supports: [],
+          trunks: [],
+          braces: [],
+          unifiedRaft: s.supportSettings.enableUnifiedRaft,
+          raftThicknessMm: s.supportSettings.raftThicknessMm,
+          supportStats: emptyStats(),
+        };
+        const nextPlates = [
+          ...s.plates.map((p) =>
+            p.id === s.activePlateId
+              ? {
+                  ...p,
+                  ...cleanedSup,
+                  models: [...p.models.filter((m) => m.id !== model.id), botModel],
+                }
+              : p
+          ),
+          newPlate,
+        ];
+        return {
+          plates: nextPlates,
+          selectedModelId: botModel.id,
+          selectedModelIds: [botModel.id],
+          historyPast: [...s.historyPast, snap].slice(-30),
+          historyFuture: [],
+          statusMessage: `Peça dividida em ${cutPercent}%${addPin ? ' com pino de encaixe' : ''} • Topo enviado para ${newPlate.name}`,
+        };
+      }
+
+      return {
+        plates: s.plates.map((p) =>
+          p.id === s.activePlateId
+            ? {
+                ...p,
+                ...cleanedSup,
+                models: [...p.models.filter((m) => m.id !== model.id), botModel, topModel],
+              }
+            : p
+        ),
+        selectedModelId: botModel.id,
+        selectedModelIds: [botModel.id],
+        historyPast: [...s.historyPast, snap].slice(-30),
+        historyFuture: [],
+        statusMessage: `Peça dividida em ${cutPercent}%${addPin ? ' com pino de encaixe' : ''} na placa atual`,
+      };
+    }),
+});

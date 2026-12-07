@@ -1,0 +1,258 @@
+import { StateCreator } from 'zustand';
+import {
+  DEFAULT_PRINT_SETTINGS,
+  DEFAULT_SUPPORT_SETTINGS,
+  Plate,
+  PRINTER_PRESETS,
+  SUPPORT_PRESETS,
+} from '../../types/slicer';
+import { exportProjectToFile, importProjectFromFile } from '../../engine/projectIO';
+import { buildFallenAngelProject } from '../../engine/fallenAngelLoader';
+import {
+  clonePlatesForHistory,
+  emptyStats,
+  HistorySnapshot,
+  SlicerState,
+  uid,
+} from '../storeHelpers';
+
+export const createPlateSlice: StateCreator<
+  SlicerState,
+  [],
+  [],
+  Pick<
+    SlicerState,
+    | 'undo'
+    | 'redo'
+    | 'saveProject'
+    | 'loadProject'
+    | 'loadFallenAngelChallenge'
+    | 'setPrinter'
+    | 'updatePrintSettings'
+    | 'updateSupportSettings'
+    | 'applySupportPreset'
+    | 'setActivePlate'
+    | 'setViewMode'
+    | 'setActiveTool'
+    | 'toggleOverhangHeatmap'
+    | 'toggleBuildVolume'
+    | 'setStatusMessage'
+    | 'addPlate'
+    | 'duplicatePlate'
+    | 'removePlate'
+    | 'renamePlate'
+  >
+> = (set, get) => ({
+  undo: () =>
+    set((s) => {
+      if (s.historyPast.length === 0) return s;
+      const prev = s.historyPast[s.historyPast.length - 1];
+      const nextPast = s.historyPast.slice(0, -1);
+      const currSnap: HistorySnapshot = {
+        plates: clonePlatesForHistory(s.plates),
+        activePlateId: s.activePlateId,
+      };
+      return {
+        plates: prev.plates,
+        activePlateId: prev.activePlateId,
+        historyPast: nextPast,
+        historyFuture: [currSnap, ...s.historyFuture].slice(0, 30),
+        selectedSupportIds: [],
+        statusMessage: 'Ação desfeita (Ctrl+Z)',
+      };
+    }),
+
+  redo: () =>
+    set((s) => {
+      if (s.historyFuture.length === 0) return s;
+      const next = s.historyFuture[0];
+      const nextFuture = s.historyFuture.slice(1);
+      const currSnap: HistorySnapshot = {
+        plates: clonePlatesForHistory(s.plates),
+        activePlateId: s.activePlateId,
+      };
+      return {
+        plates: next.plates,
+        activePlateId: next.activePlateId,
+        historyPast: [...s.historyPast, currSnap].slice(-30),
+        historyFuture: nextFuture,
+        selectedSupportIds: [],
+        statusMessage: 'Ação refeita (Ctrl+Y)',
+      };
+    }),
+
+  saveProject: () => {
+    const s = get();
+    exportProjectToFile({
+      printer: s.printer,
+      printSettings: s.printSettings,
+      supportSettings: s.supportSettings,
+      activePlateId: s.activePlateId,
+      plates: s.plates,
+    });
+    set({ statusMessage: `Projeto salvo (${s.plates.length} placas em .resinflow)` });
+  },
+
+  loadProject: async (file) => {
+    try {
+      const loaded = await importProjectFromFile(file);
+      const firstId = loaded.plates[0]?.models[0]?.id ?? null;
+      set({
+        printer: loaded.printer,
+        printSettings: { ...DEFAULT_PRINT_SETTINGS, ...loaded.printSettings },
+        supportSettings: { ...DEFAULT_SUPPORT_SETTINGS, ...loaded.supportSettings },
+        plates: loaded.plates,
+        activePlateId: loaded.activePlateId || loaded.plates[0]?.id,
+        selectedModelId: firstId,
+        selectedModelIds: firstId ? [firstId] : [],
+        selectedSupportIds: [],
+        historyPast: [],
+        historyFuture: [],
+        statusMessage: `Projeto carregado: ${file.name} (${loaded.plates.length} placas)`,
+      });
+    } catch (err) {
+      set({
+        statusMessage: err instanceof Error ? err.message : 'Erro ao abrir arquivo .resinflow',
+      });
+    }
+  },
+
+  loadFallenAngelChallenge: async () => {
+    const s = get();
+    if (s.loadingBanner) return;
+    set({
+      loadingBanner: 'Iniciando importação do Fallen Angel (9 peças LD-002H)...',
+      statusMessage: 'Carregando projeto Fallen Angel...',
+    });
+    try {
+      const res = await buildFallenAngelProject(s.supportSettings, (msg) => {
+        set({ loadingBanner: msg, statusMessage: msg });
+      });
+      const firstId = res.plates[0]?.models[0]?.id ?? null;
+      set({
+        plates: res.plates,
+        activePlateId: res.plates[0]?.id ?? '',
+        viewMode: 'overview',
+        selectedModelId: firstId,
+        selectedModelIds: firstId ? [firstId] : [],
+        selectedSupportIds: [],
+        historyPast: [],
+        historyFuture: [],
+        loadingBanner: null,
+        statusMessage: `Fallen Angel pronto! ${res.plates.length} placas • 9 peças (${res.hollowedCount}/9 vazadas) • ${res.totalSupports} suportes gerados`,
+      });
+    } catch (err) {
+      set({
+        loadingBanner: null,
+        statusMessage:
+          err instanceof Error ? err.message : 'Erro ao carregar peças do Fallen Angel',
+      });
+    }
+  },
+
+  setPrinter: (printerId) => {
+    const found = PRINTER_PRESETS.find((p) => p.id === printerId);
+    if (found) {
+      set({ printer: found, statusMessage: `Impressora alterada para ${found.name}` });
+    }
+  },
+
+  updatePrintSettings: (patch) =>
+    set((s) => ({ printSettings: { ...s.printSettings, ...patch } })),
+
+  updateSupportSettings: (patch) =>
+    set((s) => ({ supportSettings: { ...s.supportSettings, ...patch } })),
+
+  applySupportPreset: (style) =>
+    set((s) => ({
+      supportSettings: { ...s.supportSettings, ...SUPPORT_PRESETS[style], style },
+      statusMessage: `Perfil de suporte "${style}" aplicado`,
+    })),
+
+  setActivePlate: (plateId) =>
+    set((s) => {
+      const plate = s.plates.find((p) => p.id === plateId);
+      const firstId = plate?.models[0]?.id ?? null;
+      return {
+        activePlateId: plateId,
+        viewMode: 'single',
+        selectedModelId: firstId,
+        selectedModelIds:
+          s.selectionMode === 'multi' ? s.selectedModelIds : firstId ? [firstId] : [],
+        selectedSupportIds: [],
+      };
+    }),
+
+  setViewMode: (mode) => set({ viewMode: mode }),
+
+  setActiveTool: (tool) => set({ activeTool: tool }),
+
+  toggleOverhangHeatmap: () => set((s) => ({ showOverhangHeatmap: !s.showOverhangHeatmap })),
+
+  toggleBuildVolume: () => set((s) => ({ showBuildVolume: !s.showBuildVolume })),
+
+  setStatusMessage: (msg) => set({ statusMessage: msg }),
+
+  addPlate: () =>
+    set((s) => {
+      const idx = s.plates.length + 1;
+      const newPlate: Plate = {
+        id: uid('plate'),
+        name: `Placa ${idx}`,
+        models: [],
+        supports: [],
+        trunks: [],
+        braces: [],
+        unifiedRaft: s.supportSettings.enableUnifiedRaft,
+        raftThicknessMm: s.supportSettings.raftThicknessMm,
+        supportStats: emptyStats(),
+      };
+      return {
+        plates: [...s.plates, newPlate],
+        activePlateId: newPlate.id,
+        viewMode: 'single',
+        selectedModelId: null,
+        selectedSupportIds: [],
+        statusMessage: `${newPlate.name} criada`,
+      };
+    }),
+
+  duplicatePlate: (plateId) =>
+    set((s) => {
+      const src = s.plates.find((p) => p.id === plateId);
+      if (!src) return s;
+      const copy: Plate = {
+        ...src,
+        id: uid('plate'),
+        name: `${src.name} (Cópia)`,
+        models: src.models.map((m) => ({ ...m, id: uid('mdl') })),
+        supports: src.supports.map((x) => ({ ...x })),
+        trunks: src.trunks.map((x) => ({ ...x })),
+        braces: src.braces.map((x) => ({ ...x })),
+        supportStats: { ...src.supportStats },
+      };
+      return {
+        plates: [...s.plates, copy],
+        activePlateId: copy.id,
+        statusMessage: `${copy.name} criada`,
+      };
+    }),
+
+  removePlate: (plateId) =>
+    set((s) => {
+      if (s.plates.length <= 1) return s;
+      const next = s.plates.filter((p) => p.id !== plateId);
+      const nextActive = s.activePlateId === plateId ? next[0].id : s.activePlateId;
+      return {
+        plates: next,
+        activePlateId: nextActive,
+        selectedModelId: null,
+        selectedSupportIds: [],
+      };
+    }),
+
+  renamePlate: (plateId, name) =>
+    set((s) => ({
+      plates: s.plates.map((p) => (p.id === plateId ? { ...p, name } : p)),
+    })),
+});

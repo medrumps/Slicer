@@ -91,26 +91,43 @@ npm run preview
 ```text
 src/
 ├── components/
-│   ├── TopBar.tsx              # Abas multi-placas, Undo/Redo, .resinflow, STL e Fatiar (.ctb)
-│   ├── LeftToolbar.tsx         # Ferramentas 3D, suportes manuais, furos, Raio-X e Overhangs
-│   ├── Viewport3D.tsx          # Cena Three.js, gizmos, tampa sólida stencil e visão multi-placas
-│   ├── RightPanel.tsx          # KPIs consolidados + abas Suportes, Vazar, Modelo e Impressora
-│   └── SlicePreviewModal.tsx   # Preview 2D LCD, ilhas, ventosas, AA e exportação .ctb em lote
+│   ├── TopBar.tsx                  # Abas multi-placas, Undo/Redo, .resinflow, STL e Fatiar (.ctb)
+│   ├── LeftToolbar.tsx             # Ferramentas 3D, suportes manuais, furos, Raio-X e Overhangs
+│   ├── Viewport3D.tsx              # Loop WebGL, interações 3D, pincel de pintura e gizmos
+│   ├── RightPanel.tsx              # Container do inspetor lateral e seletor de abas
+│   ├── SlicePreviewModal.tsx       # Preview 2D LCD, ilhas, ventosas, AA e exportação .ctb em lote
+│   ├── inspector/                  # Módulos do painel lateral direito
+│   │   ├── ConsolidatedSummary.tsx # KPIs consolidados de resina, tempo e custo
+│   │   ├── SupportsTab.tsx         # Presets, geração inteligente e fusão manual de suportes
+│   │   ├── HollowTab.tsx           # Vazamento, furos de drenagem e corte de inspeção
+│   │   ├── PaintSplitCard.tsx      # Pincel 3D, Auto-Pintar, Unificar regiões e Dividir Peça
+│   │   ├── ModelTab.tsx            # Dimensões exatas (mm), Single/Multi, Auto-Orientar e Cut & Key
+│   │   └── PrinterTab.tsx          # Perfis de impressora, camada, exposição e custo da resina
+│   └── viewport/                   # Módulos auxiliares do Viewport 3D
+│       ├── buildPlateStage.ts      # Construtor Three.js puro (mesa, modelos, suportes, rafts, stencil)
+│       └── ViewportOverlays.tsx    # HUD superior, banners de ferramentas, legenda e dropzone
 ├── engine/
-│   ├── geometryUtils.ts        # Loaders STL/OBJ, volume exato, raft 45° e exportador STL
-│   ├── supportEngine.ts        # Análise BVH, árvores fundidas, conexões cruzadas e mini-suportes
-│   ├── hollowEngine.ts         # Voxel SDF + Surface Nets + CSG para furos de drenagem
-│   ├── orientEngine.ts         # Auto-orientação 3D protegendo detalhes e pontas
-│   ├── cutEngine.ts            # Corte horizontal CSG com pino/encaixe (Cut & Key)
-│   ├── nestingEngine.ts        # Empacotamento 2D compacto multi-placas e checagem de limites
-│   ├── gpuSlicer.ts            # Fatiador WebGL Stencil, AA 1x/2x/4x, ilhas e ventosas
-│   ├── ctbExporter.ts          # Codificador binário CTB v2 (RLE7 + miniatura RGB565)
-│   ├── metrics.ts              # Cálculo de resina, camadas, tempo e custo
-│   └── projectIO.ts            # Serialização / carregamento de projetos .resinflow
+│   ├── geometryUtils.ts            # Loaders STL/OBJ, volume exato, raft 45° e exportador STL
+│   ├── supportEngine.ts            # Análise BVH, árvores fundidas, conexões cruzadas e mini-suportes
+│   ├── hollowEngine.ts             # Voxel SDF + Surface Nets + CSG para furos de drenagem
+│   ├── paintSplitEngine.ts         # Segmentação automática, pincel 3D e divisão com fechamento de malha
+│   ├── orientEngine.ts             # Auto-orientação 3D protegendo detalhes e pontas
+│   ├── cutEngine.ts                # Corte horizontal CSG com pino/encaixe (Cut & Key)
+│   ├── nestingEngine.ts            # Empacotamento 2D compacto multi-placas e checagem de limites
+│   ├── gpuSlicer.ts                # Fatiador WebGL Stencil, AA 1x/2x/4x, ilhas e ventosas
+│   ├── ctbExporter.ts              # Codificador binário CTB v2 (RLE7 + miniatura RGB565)
+│   ├── metrics.ts                  # Cálculo de resina, camadas, tempo e custo
+│   └── projectIO.ts                # Serialização / carregamento de projetos .resinflow
 ├── store/
-│   └── useSlicerStore.ts       # Estado global (Zustand) + histórico Undo/Redo
+│   ├── useSlicerStore.ts           # Composição Zustand dos slices
+│   ├── storeHelpers.ts             # Tipos de estado, snapshots Undo/Redo e helpers compartilhados
+│   └── slices/
+│       ├── plateSlice.ts           # Placas, seleção Single/Multi, histórico e salvar/carregar
+│       ├── modelSlice.ts           # Modelos, dimensões proporcionais, escala multi-placa, nesting e corte
+│       ├── hollowAndPaintSlice.ts  # Vazamento, furos de drenagem e pintura/divisão de regiões
+│       └── supportSlice.ts         # Geração, edição manual (A/X), fusão e conexão de suportes
 └── types/
-    └── slicer.ts               # Interfaces e perfis de impressoras/suportes
+    └── slicer.ts                   # Interfaces e perfis de impressoras/suportes
 ```
 
 ## Stack Tecnológica
