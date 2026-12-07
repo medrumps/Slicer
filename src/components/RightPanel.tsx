@@ -24,9 +24,13 @@ import {
   Scissors,
   PlusCircle,
   MinusCircle,
+  Lock,
+  Unlock,
+  Ruler,
 } from 'lucide-react';
 import { useSlicerStore } from '../store/useSlicerStore';
 import { calculatePlateMetrics, formatDuration } from '../engine/metrics';
+import { computeModelWorldBounds } from '../engine/nestingEngine';
 import { PRINTER_PRESETS, SupportStyle } from '../types/slicer';
 
 type InspectorTab = 'supports' | 'hollow' | 'model' | 'printer';
@@ -36,6 +40,8 @@ export const RightPanel: React.FC = () => {
   const [cutPercent, setCutPercent] = useState(50);
   const [cutAddPin, setCutAddPin] = useState(true);
   const [cutNewPlate, setCutNewPlate] = useState(true);
+  const [lockProportion, setLockProportion] = useState(true);
+  const [dimDraft, setDimDraft] = useState<{ axis: 'x' | 'y' | 'z'; value: string } | null>(null);
 
   const printer = useSlicerStore((s) => s.printer);
   const printSettings = useSlicerStore((s) => s.printSettings);
@@ -99,6 +105,45 @@ export const RightPanel: React.FC = () => {
   }, [allMetrics]);
 
   const activeMetrics = allMetrics.find((m) => m.plateId === activePlateId);
+
+  const selectedBounds = useMemo(
+    () => (selectedModel ? computeModelWorldBounds(selectedModel) : null),
+    [selectedModel]
+  );
+
+  const applyDimensionMm = (axis: 'x' | 'y' | 'z', rawValue: string) => {
+    setDimDraft(null);
+    if (!selectedModel || !selectedBounds) return;
+    const targetMm = Number(rawValue);
+    if (!Number.isFinite(targetMm) || targetMm < 1 || targetMm > 1000) return;
+
+    // Printer axes: X = width, Y (profundidade) = depth (Three.js Z), Z (altura) = height (Three.js Y)
+    const currentMm =
+      axis === 'x'
+        ? selectedBounds.width
+        : axis === 'y'
+        ? selectedBounds.depth
+        : selectedBounds.height;
+    if (currentMm <= 0.01) return;
+
+    const factor = targetMm / currentMm;
+    if (Math.abs(factor - 1) < 1e-4) return;
+
+    if (lockProportion) {
+      updateModelTransform(selectedModel.id, {
+        scale: [
+          selectedModel.scale[0] * factor,
+          selectedModel.scale[1] * factor,
+          selectedModel.scale[2] * factor,
+        ],
+      });
+    } else {
+      const next: [number, number, number] = [...selectedModel.scale];
+      const threeIdx = axis === 'x' ? 0 : axis === 'y' ? 2 : 1;
+      next[threeIdx] *= factor;
+      updateModelTransform(selectedModel.id, { scale: next });
+    }
+  };
 
   return (
     <aside className="w-[340px] bg-[#141824] border-l border-slate-800/90 flex flex-col h-full shrink-0 z-10 overflow-hidden">
@@ -904,27 +949,111 @@ export const RightPanel: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Uniform Scale */}
-                <div>
-                  <div className="flex justify-between text-xs mb-1">
-                    <span className="text-slate-400">Escala Uniforme</span>
-                    <span className="text-slate-200 font-mono">
-                      {Math.round(selectedModel.scale[0] * 100)}%
-                    </span>
+                {/* Exact Dimensions (mm) with Proportional Scaling */}
+                {selectedBounds && (
+                  <div className="p-2.5 rounded-lg bg-slate-900/75 border border-slate-800 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                        <Ruler className="w-3.5 h-3.5 text-sky-400" /> Dimensões (mm)
+                      </span>
+                      <button
+                        onClick={() => setLockProportion((v) => !v)}
+                        className={`flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium border transition cursor-pointer ${
+                          lockProportion
+                            ? 'bg-sky-500/20 border-sky-400/50 text-sky-200'
+                            : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-slate-200'
+                        }`}
+                        title={
+                          lockProportion
+                            ? 'Proporção travada: alterar um eixo escala todos proporcionalmente'
+                            : 'Proporção destravada: altera apenas o eixo editado'
+                        }
+                      >
+                        {lockProportion ? (
+                          <>
+                            <Lock className="w-2.5 h-2.5" /> Proporcional
+                          </>
+                        ) : (
+                          <>
+                            <Unlock className="w-2.5 h-2.5" /> Livre
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          ['x', 'X (Larg.)', selectedBounds.width],
+                          ['y', 'Y (Prof.)', selectedBounds.depth],
+                          ['z', 'Z (Alt.)', selectedBounds.height],
+                        ] as const
+                      ).map(([axis, lbl, val]) => {
+                        const isEditing = dimDraft?.axis === axis;
+                        const displayVal = isEditing ? dimDraft.value : val.toFixed(1);
+                        return (
+                          <div key={axis}>
+                            <span className="text-[10px] text-slate-400 block mb-0.5">{lbl}</span>
+                            <input
+                              type="number"
+                              step={1}
+                              min={1}
+                              max={500}
+                              value={displayVal}
+                              onFocus={() => setDimDraft({ axis, value: val.toFixed(1) })}
+                              onChange={(e) => setDimDraft({ axis, value: e.target.value })}
+                              onBlur={(e) => applyDimensionMm(axis, e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  applyDimensionMm(axis, (e.target as HTMLInputElement).value);
+                                  (e.target as HTMLInputElement).blur();
+                                } else if (e.key === 'Escape') {
+                                  setDimDraft(null);
+                                  (e.target as HTMLInputElement).blur();
+                                }
+                              }}
+                              className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-700 focus:border-sky-400 outline-none text-xs text-slate-100 font-mono"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Uniform Scale Slider + Reset 100% */}
+                    <div>
+                      <div className="flex items-center justify-between text-[11px] mb-1">
+                        <span className="text-slate-400">Escala</span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-slate-200 font-mono">
+                            {Math.round(selectedModel.scale[0] * 100)}%
+                          </span>
+                          {Math.abs(selectedModel.scale[0] - 1) > 0.01 && (
+                            <button
+                              onClick={() =>
+                                updateModelTransform(selectedModel.id, { scale: [1, 1, 1] })
+                              }
+                              className="text-[10px] text-sky-400 hover:text-sky-300 cursor-pointer"
+                            >
+                              100%
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.15}
+                        max={3.0}
+                        step={0.05}
+                        value={Math.min(3.0, Math.max(0.15, selectedModel.scale[0]))}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          updateModelTransform(selectedModel.id, { scale: [v, v, v] });
+                        }}
+                        className="w-full accent-sky-500"
+                      />
+                    </div>
                   </div>
-                  <input
-                    type="range"
-                    min={0.25}
-                    max={2.5}
-                    step={0.05}
-                    value={selectedModel.scale[0]}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      updateModelTransform(selectedModel.id, { scale: [v, v, v] });
-                    }}
-                    className="w-full accent-sky-500"
-                  />
-                </div>
+                )}
 
                 {/* Cut & Key (Dividir Peça Grande com Pino de Encaixe) */}
                 <div className="p-2.5 rounded-lg bg-slate-900/75 border border-slate-800 space-y-2.5">
