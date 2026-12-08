@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { StateCreator } from 'zustand';
 import { ModelInstance, Plate, Vec3 } from '../../types/slicer';
 import { getGeometry, registerGeometry } from '../../engine/geometryUtils';
-import { hollowAndDrillGeometry } from '../../engine/hollowEngine';
+import { drillSingleHoleIncremental, hollowAndDrillGeometry } from '../../engine/hollowEngine';
 import {
   autoSegmentModel,
   clearPaintRegions,
@@ -19,6 +19,9 @@ import {
   SlicerState,
   uid,
 } from '../storeHelpers';
+
+let isDrillingHole = false;
+let lastHoleAt = 0;
 
 export const createHollowAndPaintSlice: StateCreator<
   SlicerState,
@@ -41,7 +44,7 @@ export const createHollowAndPaintSlice: StateCreator<
     | 'splitPaintedSelectedModel'
     | 'clearPaintSelectedModel'
   >
-> = (set) => ({
+> = (set, get) => ({
   toggleXrayMode: () => set((s) => ({ xrayMode: !s.xrayMode })),
 
   setClippingPercent: (pct) => set({ clippingPercent: Math.max(5, Math.min(100, pct)) }),
@@ -133,76 +136,135 @@ export const createHollowAndPaintSlice: StateCreator<
       };
     }),
 
-  addDrainHoleAt: (modelId, worldPoint, worldNormal) =>
-    set((s) => {
-      const plate = s.plates.find((p) => p.id === s.activePlateId);
-      const model = plate?.models.find((m) => m.id === modelId);
-      if (!plate || !model) return s;
+  addDrainHoleAt: (modelId, worldPoint, worldNormal) => {
+    const now = Date.now();
+    if (isDrillingHole || now - lastHoleAt < 450) {
+      return;
+    }
 
-      const origGeo = getGeometry(model.originalGeometryId);
-      if (!origGeo) return s;
+    const s0 = get();
+    const plate0 = s0.plates.find((p) => p.id === s0.activePlateId);
+    const model0 = plate0?.models.find((m) => m.id === modelId);
+    if (!plate0 || !model0) return;
 
-      const worldMat = new THREE.Matrix4().compose(
-        new THREE.Vector3(...model.position),
-        new THREE.Quaternion().setFromEuler(new THREE.Euler(...model.rotation)),
-        new THREE.Vector3(...model.scale)
+    const origGeo = getGeometry(model0.originalGeometryId);
+    const currentGeo = getGeometry(model0.geometryId);
+    if (!origGeo || !currentGeo) return;
+
+    const worldMat = new THREE.Matrix4().compose(
+      new THREE.Vector3(...model0.position),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(...model0.rotation)),
+      new THREE.Vector3(...model0.scale)
+    );
+    const invMat = worldMat.clone().invert();
+    const localPt = new THREE.Vector3(...worldPoint).applyMatrix4(invMat);
+    const localNorm = new THREE.Vector3(...worldNormal)
+      .transformDirection(invMat)
+      .normalize();
+
+    // Prevent accidental duplicate holes on the exact same spot
+    const avgScale =
+      (Math.abs(model0.scale[0]) + Math.abs(model0.scale[1]) + Math.abs(model0.scale[2])) / 3;
+    const minLocalSep = 1.5 / Math.max(0.1, avgScale);
+    for (const h of model0.drainHoles) {
+      const d = Math.hypot(
+        h.localPoint[0] - localPt.x,
+        h.localPoint[1] - localPt.y,
+        h.localPoint[2] - localPt.z
       );
-      const invMat = worldMat.clone().invert();
-      const localPt = new THREE.Vector3(...worldPoint).applyMatrix4(invMat);
-      const localNorm = new THREE.Vector3(...worldNormal)
-        .transformDirection(invMat)
-        .normalize();
+      if (d < minLocalSep) {
+        set({ statusMessage: 'Já existe um furo nessa posição — clique em outro local' });
+        return;
+      }
+    }
 
-      const avgScale =
-        (Math.abs(model.scale[0]) + Math.abs(model.scale[1]) + Math.abs(model.scale[2])) / 3;
-      const newHole = {
-        id: uid('hole'),
-        localPoint: [localPt.x, localPt.y, localPt.z] as Vec3,
-        localNormal: [localNorm.x, localNorm.y, localNorm.z] as Vec3,
-        diameterMm: s.drainHoleDiameterMm / Math.max(0.1, avgScale),
-        depthMm: Math.max(s.drainHoleDepthMm, s.hollowWallMm * 2.5) / Math.max(0.1, avgScale),
-      };
+    isDrillingHole = true;
+    set({ statusMessage: `Perfurando furo Ø${s0.drainHoleDiameterMm} mm...` });
 
-      const nextHoles = [...model.drainHoles, newHole];
-      const wallMm = model.hollow.enabled ? model.hollow.wallThicknessMm : s.hollowWallMm;
-      const localWall = wallMm / Math.max(0.1, avgScale);
+    // Defer CSG by 1 frame so the UI updates status immediately and blocks queued duplicate clicks
+    window.setTimeout(() => {
+      try {
+        const s = get();
+        const plate = s.plates.find((p) => p.id === s.activePlateId);
+        const model = plate?.models.find((m) => m.id === modelId);
+        if (!plate || !model) return;
 
-      const res = hollowAndDrillGeometry(origGeo, localWall, s.hollowQuality, nextHoles);
-      const newGeoId = uid('geo_hollow');
-      registerGeometry(newGeoId, res.geometry);
+        const snap: HistorySnapshot = {
+          plates: clonePlatesForHistory(s.plates),
+          activePlateId: s.activePlateId,
+        };
 
-      const savedMm3 = Math.max(0, model.originalVolumeMm3 - res.volumeMm3);
-      const savingsPct =
-        model.originalVolumeMm3 > 0 ? (savedMm3 / model.originalVolumeMm3) * 100 : 0;
+        const newHole = {
+          id: uid('hole'),
+          localPoint: [localPt.x, localPt.y, localPt.z] as Vec3,
+          localNormal: [localNorm.x, localNorm.y, localNorm.z] as Vec3,
+          diameterMm: s.drainHoleDiameterMm / Math.max(0.1, avgScale),
+          depthMm: Math.max(s.drainHoleDepthMm, s.hollowWallMm * 2.5) / Math.max(0.1, avgScale),
+        };
 
-      return {
-        plates: s.plates.map((p) =>
-          p.id === s.activePlateId
-            ? {
-                ...p,
-                models: p.models.map((m) =>
-                  m.id === model.id
-                    ? {
-                        ...m,
-                        geometryId: newGeoId,
-                        baseVolumeMm3: res.volumeMm3,
-                        hollow: {
-                          enabled: res.hollowed,
-                          wallThicknessMm: wallMm,
-                          quality: s.hollowQuality,
-                          savedVolumeMm3: savedMm3,
-                          savingsPercent: savingsPct,
-                        },
-                        drainHoles: nextHoles,
-                      }
-                    : m
-                ),
-              }
-            : p
-        ),
-        statusMessage: `Furo de drenagem Ø${s.drainHoleDiameterMm} mm perfurado (${nextHoles.length} furo(s))`,
-      };
-    }),
+        const nextHoles = [...model.drainHoles, newHole];
+        const wallMm = model.hollow.enabled ? model.hollow.wallThicknessMm : s.hollowWallMm;
+        const localWall = wallMm / Math.max(0.1, avgScale);
+
+        let finalGeo: THREE.BufferGeometry;
+        let finalVol: number;
+        let isHollowed = model.hollow.enabled;
+
+        if (model.hollow.enabled) {
+          // FAST INCREMENTAL PATH: only subtract the 1 new hole from currentGeo (no Voxel SDF, no re-drilling!)
+          const inc = drillSingleHoleIncremental(currentGeo, newHole, model.baseVolumeMm3);
+          finalGeo = inc.geometry;
+          finalVol = inc.volumeMm3;
+        } else {
+          // Model wasn't hollowed yet: hollow (cached) + punch this hole in 1 pass
+          const res = hollowAndDrillGeometry(origGeo, localWall, s.hollowQuality, nextHoles);
+          finalGeo = res.geometry;
+          finalVol = res.volumeMm3;
+          isHollowed = res.hollowed;
+        }
+
+        const newGeoId = uid('geo_hollow');
+        registerGeometry(newGeoId, finalGeo);
+
+        const savedMm3 = Math.max(0, model.originalVolumeMm3 - finalVol);
+        const savingsPct =
+          model.originalVolumeMm3 > 0 ? (savedMm3 / model.originalVolumeMm3) * 100 : 0;
+
+        set((cur) => ({
+          plates: cur.plates.map((p) =>
+            p.id === cur.activePlateId
+              ? {
+                  ...p,
+                  models: p.models.map((m) =>
+                    m.id === model.id
+                      ? {
+                          ...m,
+                          geometryId: newGeoId,
+                          baseVolumeMm3: finalVol,
+                          hollow: {
+                            enabled: isHollowed,
+                            wallThicknessMm: wallMm,
+                            quality: cur.hollowQuality,
+                            savedVolumeMm3: savedMm3,
+                            savingsPercent: savingsPct,
+                          },
+                          drainHoles: nextHoles,
+                        }
+                      : m
+                  ),
+                }
+              : p
+          ),
+          historyPast: [...cur.historyPast, snap].slice(-30),
+          historyFuture: [],
+          statusMessage: `Furo de drenagem Ø${cur.drainHoleDiameterMm} mm perfurado (${nextHoles.length} furo(s))`,
+        }));
+      } finally {
+        isDrillingHole = false;
+        lastHoleAt = Date.now();
+      }
+    }, 16);
+  },
 
   clearDrainHolesSelectedModel: () =>
     set((s) => {

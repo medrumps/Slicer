@@ -329,11 +329,12 @@ function buildInnerCavityGeometry(
 
 /**
  * Builds a cylinder geometry oriented along the drain hole normal, piercing from outside into the cavity.
+ * Uses 12 radial segments for fast, clean CSG boolean performance on high-poly meshes.
  */
 function buildDrainHoleCylinder(hole: DrainHole): THREE.BufferGeometry {
   const r = hole.diameterMm / 2;
   const len = hole.depthMm;
-  const cyl = new THREE.CylinderGeometry(r, r, len, 18, 1, false);
+  const cyl = new THREE.CylinderGeometry(r, r, len, 12, 1, false);
 
   const normal = new THREE.Vector3(...hole.localNormal).normalize();
   const pos = new THREE.Vector3(...hole.localPoint);
@@ -343,6 +344,69 @@ function buildDrainHoleCylinder(hole: DrainHole): THREE.BufferGeometry {
   const mat = new THREE.Matrix4().compose(center, quat, new THREE.Vector3(1, 1, 1));
   cyl.applyMatrix4(mat);
   return sanitizeForCSG(cyl);
+}
+
+// Cache computed inner cavities per original geometry + wallThickness + quality so we NEVER re-run Voxel SDF unnecessarily
+const cavityCache = new WeakMap<THREE.BufferGeometry, Map<string, THREE.BufferGeometry | null>>();
+
+function getCachedInnerCavity(
+  originalGeo: THREE.BufferGeometry,
+  cleanOuter: THREE.BufferGeometry,
+  wallThicknessMm: number,
+  quality: 'fast' | 'medium' | 'high'
+): THREE.BufferGeometry | null {
+  const key = `${wallThicknessMm.toFixed(2)}_${quality}`;
+  let geoMap = cavityCache.get(originalGeo);
+  if (!geoMap) {
+    geoMap = new Map();
+    cavityCache.set(originalGeo, geoMap);
+  }
+  if (geoMap.has(key)) {
+    const cached = geoMap.get(key);
+    return cached ? cached.clone() : null;
+  }
+  const built = buildInnerCavityGeometry(cleanOuter.clone(), wallThicknessMm, quality);
+  geoMap.set(key, built ? built.clone() : null);
+  return built;
+}
+
+/**
+ * Fast incremental single-hole CSG subtraction on an ALREADY hollowed shell.
+ * Avoids recomputing Voxel SDF, cavity boolean, and previous holes!
+ */
+export function drillSingleHoleIncremental(
+  currentGeo: THREE.BufferGeometry,
+  hole: DrainHole,
+  fallbackVolumeMm3: number
+): { geometry: THREE.BufferGeometry; volumeMm3: number } {
+  const cleanBase = sanitizeForCSG(currentGeo);
+  try {
+    const evaluator = new Evaluator();
+    evaluator.useGroups = false;
+    evaluator.attributes = ['position', 'normal'];
+
+    const baseBrush = new Brush(cleanBase);
+    baseBrush.updateMatrixWorld();
+
+    const holeBrush = new Brush(buildDrainHoleCylinder(hole));
+    holeBrush.updateMatrixWorld();
+
+    const resultBrush = evaluator.evaluate(baseBrush, holeBrush, SUBTRACTION);
+    const finalGeo = sanitizeForCSG(resultBrush.geometry);
+    finalGeo.computeVertexNormals();
+
+    const holeVolApprox = Math.PI * (hole.diameterMm / 2) ** 2 * (hole.depthMm * 0.4);
+    const computedVol = computeMeshVolumeMm3(finalGeo);
+    const safeVol =
+      computedVol > 0 && computedVol <= fallbackVolumeMm3 * 1.05
+        ? computedVol
+        : Math.max(fallbackVolumeMm3 * 0.05, fallbackVolumeMm3 - holeVolApprox);
+
+    return { geometry: finalGeo, volumeMm3: safeVol };
+  } catch (err) {
+    console.warn('Incremental CSG drill fallback:', err);
+    return { geometry: cleanBase, volumeMm3: fallbackVolumeMm3 };
+  }
 }
 
 /**
@@ -362,7 +426,7 @@ export function hollowAndDrillGeometry(
   const cleanOuter = sanitizeForCSG(originalGeo);
   const outerVol = computeMeshVolumeMm3(cleanOuter);
 
-  const cavity = buildInnerCavityGeometry(cleanOuter.clone(), wallThicknessMm, quality);
+  const cavity = getCachedInnerCavity(originalGeo, cleanOuter, wallThicknessMm, quality);
   if (!cavity) {
     return {
       geometry: cleanOuter,
@@ -373,53 +437,51 @@ export function hollowAndDrillGeometry(
   }
 
   const cavityVol = computeMeshVolumeMm3(cavity);
-
-  // If no drain holes yet, merging outer + inverted-winding cavity is instant and preserves 100% outer detail!
-  if (drainHoles.length === 0) {
-    const invertedCavity = sanitizeForCSG(flipGeometryWinding(cavity));
-    const merged = mergeGeometries([sanitizeForCSG(cleanOuter), invertedCavity], false);
-    if (!merged) {
-      return {
-        geometry: cleanOuter,
-        volumeMm3: outerVol,
-        cavityVolumeMm3: 0,
-        hollowed: false,
-      };
-    }
-    const finalVol = Math.max(outerVol * 0.05, outerVol - cavityVol);
+  const invertedCavity = sanitizeForCSG(flipGeometryWinding(cavity));
+  // Merging outer shell + inverted inner cavity is mathematically identical to outer - cavity
+  // and runs in ~2ms instead of running a massive full-mesh CSG subtraction!
+  const hollowShell = mergeGeometries([sanitizeForCSG(cleanOuter), invertedCavity], false);
+  if (!hollowShell) {
     return {
-      geometry: merged,
-      volumeMm3: finalVol,
+      geometry: cleanOuter,
+      volumeMm3: outerVol,
+      cavityVolumeMm3: 0,
+      hollowed: false,
+    };
+  }
+
+  const baseHollowVol = Math.max(outerVol * 0.05, outerVol - cavityVol);
+  if (drainHoles.length === 0) {
+    return {
+      geometry: hollowShell,
+      volumeMm3: baseHollowVol,
       cavityVolumeMm3: cavityVol,
       hollowed: true,
     };
   }
 
-  // With drain holes: use three-bvh-csg to physically carve out cavity + drain hole tunnels
+  // Punch all drain holes in ONE single merged CSG pass against the instant hollowShell!
   try {
     const evaluator = new Evaluator();
     evaluator.useGroups = false;
     evaluator.attributes = ['position', 'normal'];
 
-    let resultBrush = new Brush(cleanOuter);
-    resultBrush.updateMatrixWorld();
+    const shellBrush = new Brush(sanitizeForCSG(hollowShell));
+    shellBrush.updateMatrixWorld();
 
-    const cavityBrush = new Brush(sanitizeForCSG(cavity));
-    cavityBrush.updateMatrixWorld();
+    const holeGeos = drainHoles.map((h) => buildDrainHoleCylinder(h));
+    const mergedHoles =
+      holeGeos.length === 1 ? holeGeos[0] : mergeGeometries(holeGeos, false) ?? holeGeos[0];
+    const holesBrush = new Brush(sanitizeForCSG(mergedHoles));
+    holesBrush.updateMatrixWorld();
 
-    resultBrush = evaluator.evaluate(resultBrush, cavityBrush, SUBTRACTION);
-
-    for (const hole of drainHoles) {
-      const holeGeo = buildDrainHoleCylinder(hole);
-      const holeBrush = new Brush(holeGeo);
-      holeBrush.updateMatrixWorld();
-      resultBrush = evaluator.evaluate(resultBrush, holeBrush, SUBTRACTION);
-    }
-
+    const resultBrush = evaluator.evaluate(shellBrush, holesBrush, SUBTRACTION);
     const finalGeo = sanitizeForCSG(resultBrush.geometry);
     finalGeo.computeVertexNormals();
+
     const computedVol = computeMeshVolumeMm3(finalGeo);
-    const safeVol = computedVol > 0 && computedVol < outerVol ? computedVol : Math.max(outerVol * 0.05, outerVol - cavityVol);
+    const safeVol =
+      computedVol > 0 && computedVol < outerVol ? computedVol : baseHollowVol;
 
     return {
       geometry: finalGeo,
@@ -429,11 +491,9 @@ export function hollowAndDrillGeometry(
     };
   } catch (err) {
     console.warn('CSG fallback to merged hollow shell:', err);
-    const invertedCavity = flipGeometryWinding(cavity);
-    const merged = mergeGeometries([cleanOuter, invertedCavity], false) ?? cleanOuter;
     return {
-      geometry: merged,
-      volumeMm3: Math.max(outerVol * 0.05, outerVol - cavityVol),
+      geometry: hollowShell,
+      volumeMm3: baseHollowVol,
       cavityVolumeMm3: cavityVol,
       hollowed: true,
     };
