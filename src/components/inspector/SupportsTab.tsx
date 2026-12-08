@@ -17,8 +17,11 @@ interface SupportsTabProps {
   selectedModel: ModelInstance | null;
 }
 
-export const SupportsTab: React.FC<SupportsTabProps> = ({ activePlate, selectedModel }) => {
-  const platesCount = useSlicerStore((s) => s.plates.length);
+export const SupportsTab: React.FC<SupportsTabProps> = ({ activePlate }) => {
+  const plates = useSlicerStore((s) => s.plates);
+  const platesCount = plates.length;
+  const totalProjectModels = plates.reduce((acc, p) => acc + p.models.length, 0);
+  const selectedModelIds = useSlicerStore((s) => s.selectedModelIds);
   const supportSettings = useSlicerStore((s) => s.supportSettings);
   const selectedSupportIds = useSlicerStore((s) => s.selectedSupportIds);
   const activeTool = useSlicerStore((s) => s.activeTool);
@@ -207,16 +210,29 @@ export const SupportsTab: React.FC<SupportsTabProps> = ({ activePlate, selectedM
       {/* Primary Generation Actions */}
       <div className="space-y-2">
         <button
-          onClick={() => autoOrientSelectedModel(true)}
-          disabled={!activePlate || activePlate.models.length === 0}
+          onClick={() => autoOrientSelectedModel(true, false)}
+          disabled={totalProjectModels === 0}
           className="w-full py-2.5 px-3 rounded-lg bg-gradient-to-r from-amber-400 via-emerald-400 to-teal-400 hover:brightness-110 disabled:opacity-40 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition cursor-pointer"
-          title="Orienta todas as peças da mesa no melhor ângulo, distribui automaticamente em múltiplas placas se necessário e gera os suportes econômicos em 1 clique"
+          title="Orienta as peças no melhor ângulo, distribui automaticamente em múltiplas placas se necessário e gera os suportes econômicos em 1 clique"
         >
           <Wand2 className="w-4 h-4" />
-          {activePlate && activePlate.models.length > 1
+          {selectedModelIds.length > 1 && platesCount > 1
+            ? `Mágica: Todas Selecionadas (${selectedModelIds.length})`
+            : activePlate && activePlate.models.length > 1
             ? `Mágica: Orientar, Distribuir (${activePlate.models.length}) + Suportes`
             : 'Mágica: Rotação Ideal + Suportes'}
         </button>
+
+        {platesCount > 1 && totalProjectModels > 1 && (
+          <button
+            onClick={() => autoOrientSelectedModel(true, true)}
+            className="w-full py-2 px-3 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+            title="Re-orienta TODAS as peças de todas as placas, re-distribui no menor número de placas possível e gera suportes em todas"
+          >
+            <Wand2 className="w-3.5 h-3.5" />
+            Mágica em Todas as Placas ({totalProjectModels} peças)
+          </button>
+        )}
 
         <button
           onClick={generateSupportsActivePlate}

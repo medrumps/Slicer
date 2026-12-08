@@ -307,7 +307,7 @@ export interface SlicerState {
     patch: Partial<Pick<ModelInstance, 'position' | 'rotation' | 'scale'>>
   ) => void;
   dropSelectedModelToBed: (liftMm?: number) => void;
-  autoOrientSelectedModel: (withSupports?: boolean) => void;
+  autoOrientSelectedModel: (withSupports?: boolean, allPlates?: boolean) => void;
   centerSelectedModel: () => void;
   duplicateSelectedModel: () => void;
   deleteSelectedModel: () => void;

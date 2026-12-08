@@ -439,11 +439,11 @@ export const createModelSlice: StateCreator<
       };
     }),
 
-  autoOrientSelectedModel: (withSupports = false) =>
+  autoOrientSelectedModel: (withSupports = false, allPlates = false) =>
     set((s) => {
-      const plate = s.plates.find((p) => p.id === s.activePlateId);
-      if (!plate || plate.models.length === 0) {
-        return { statusMessage: 'Adicione ao menos um modelo na placa para aplicar a Mágica' };
+      const allProjectModels = s.plates.flatMap((p) => p.models);
+      if (allProjectModels.length === 0) {
+        return { statusMessage: 'Adicione ao menos um modelo para aplicar a Mágica' };
       }
 
       const snap: HistorySnapshot = {
@@ -451,12 +451,33 @@ export const createModelSlice: StateCreator<
         activePlateId: s.activePlateId,
       };
 
-      // Mágica (withSupports = true): orienta TODAS as peças da placa, distribui em múltiplas placas se necessário e gera suportes em todas
+      const selectedSet = new Set(
+        s.selectedModelIds.length > 0
+          ? s.selectedModelIds
+          : s.selectedModelId
+          ? [s.selectedModelId]
+          : []
+      );
+
+      // Detect if selection spans multiple plates (e.g. after "Selecionar Todas" in Multi mode)
+      const platesWithSelected = s.plates.filter((p) =>
+        p.models.some((m) => selectedSet.has(m.id))
+      );
+      const runAcrossAllPlates =
+        allPlates || s.viewMode === 'overview' || platesWithSelected.length > 1;
+
+      // Mágica (withSupports = true): orienta, distribui/re-empacota em múltiplas placas e gera suportes em todas
       if (withSupports) {
         const targetBottom = s.supportSettings.zLiftMm;
-        let lastAngleSummary = '';
+        const activePlate = s.plates.find((p) => p.id === s.activePlateId) ?? s.plates[0];
+        const sourceModels = runAcrossAllPlates
+          ? allProjectModels
+          : activePlate && activePlate.models.length > 0
+          ? activePlate.models
+          : allProjectModels;
 
-        const orientedModels: ModelInstance[] = plate.models.map((m) => {
+        let lastAngleSummary = '';
+        const orientedModels: ModelInstance[] = sourceModels.map((m) => {
           const result = findOptimalOrientation(m, s.supportSettings.overhangAngleDeg, s.printer);
           const nextRot = result ? result.rotation : m.rotation;
           if (result) lastAngleSummary = result.angleSummary;
@@ -468,7 +489,6 @@ export const createModelSlice: StateCreator<
           };
         });
 
-        // Se houver múltiplas peças na mesa, empacota e distribui automaticamente em quantas placas forem necessárias
         const packedGroups: ModelInstance[][] =
           orientedModels.length > 1
             ? packModelsAcrossPlates(orientedModels, s.printer, 5.0)
@@ -478,20 +498,15 @@ export const createModelSlice: StateCreator<
         let totalTrunks = 0;
         let weightedSavingsSum = 0;
 
-        const firstGroup = packedGroups[0] ?? orientedModels;
-        const firstSup = generateSmartSupportsForPlate(firstGroup, s.supportSettings);
-        totalSupports += firstSup.stats.totalSupports;
-        totalTrunks += firstSup.stats.trunkCount;
-        weightedSavingsSum += firstSup.stats.savingsPercent * Math.max(1, firstSup.stats.totalSupports);
-
-        const extraPlates: Plate[] = packedGroups.slice(1).map((group, idx) => {
+        const buildSupportedPlate = (group: ModelInstance[], id: string, name: string): Plate => {
           const supRes = generateSmartSupportsForPlate(group, s.supportSettings);
           totalSupports += supRes.stats.totalSupports;
           totalTrunks += supRes.stats.trunkCount;
-          weightedSavingsSum += supRes.stats.savingsPercent * Math.max(1, supRes.stats.totalSupports);
+          weightedSavingsSum +=
+            supRes.stats.savingsPercent * Math.max(1, supRes.stats.totalSupports);
           return {
-            id: uid('plate'),
-            name: `Placa ${s.plates.length + idx + 1}`,
+            id,
+            name,
             models: group,
             supports: supRes.supports,
             trunks: supRes.trunks,
@@ -500,29 +515,48 @@ export const createModelSlice: StateCreator<
             raftThicknessMm: s.supportSettings.raftThicknessMm,
             supportStats: supRes.stats,
           };
-        });
+        };
 
-        const nextPlates: Plate[] = [
-          ...s.plates.map((p) =>
-            p.id === s.activePlateId
-              ? {
-                  ...p,
-                  models: firstGroup,
-                  supports: firstSup.supports,
-                  trunks: firstSup.trunks,
-                  braces: firstSup.braces,
-                  unifiedRaft: s.supportSettings.enableUnifiedRaft,
-                  raftThicknessMm: s.supportSettings.raftThicknessMm,
-                  supportStats: firstSup.stats,
-                }
-              : p
-          ),
-          ...extraPlates,
-        ];
+        let nextPlates: Plate[];
+        let nextActivePlateId = s.activePlateId;
 
-        const avgSavings = totalSupports > 0 ? weightedSavingsSum / totalSupports : firstSup.stats.savingsPercent;
+        if (runAcrossAllPlates) {
+          // Re-consolida TODAS as peças do projeto no número exato de placas necessárias
+          nextPlates = packedGroups.map((group, idx) =>
+            buildSupportedPlate(
+              group,
+              s.plates[idx]?.id ?? uid('plate'),
+              `Placa ${idx + 1}`
+            )
+          );
+          if (!nextPlates.some((p) => p.id === nextActivePlateId)) {
+            nextActivePlateId = nextPlates[0].id;
+          }
+        } else {
+          const firstGroup = packedGroups[0] ?? orientedModels;
+          const updatedFirst = buildSupportedPlate(
+            firstGroup,
+            activePlate.id,
+            activePlate.name
+          );
+          const extraPlates = packedGroups
+            .slice(1)
+            .map((group, idx) =>
+              buildSupportedPlate(group, uid('plate'), `Placa ${s.plates.length + idx + 1}`)
+            );
+          nextPlates = [
+            ...s.plates.map((p) => (p.id === activePlate.id ? updatedFirst : p)),
+            ...extraPlates,
+          ];
+        }
+
+        const avgSavings = totalSupports > 0 ? weightedSavingsSum / totalSupports : 0;
+        const activeResultPlate =
+          nextPlates.find((p) => p.id === nextActivePlateId) ?? nextPlates[0];
         const firstPlateModelId =
-          firstGroup.find((m) => m.id === s.selectedModelId)?.id ?? firstGroup[0]?.id ?? null;
+          activeResultPlate?.models.find((m) => m.id === s.selectedModelId)?.id ??
+          activeResultPlate?.models[0]?.id ??
+          null;
 
         const msg =
           packedGroups.length > 1
@@ -533,8 +567,14 @@ export const createModelSlice: StateCreator<
 
         return {
           plates: nextPlates,
+          activePlateId: nextActivePlateId,
           selectedModelId: firstPlateModelId,
-          selectedModelIds: firstPlateModelId ? [firstPlateModelId] : [],
+          selectedModelIds:
+            s.selectionMode === 'multi'
+              ? nextPlates.flatMap((p) => p.models.map((m) => m.id))
+              : firstPlateModelId
+              ? [firstPlateModelId]
+              : [],
           selectedSupportIds: [],
           historyPast: [...s.historyPast, snap].slice(-30),
           historyFuture: [],
@@ -542,50 +582,63 @@ export const createModelSlice: StateCreator<
         };
       }
 
-      // Apenas Rotação Ideal (sem suportes): aplica na peça selecionada
-      const model = plate.models.find((m) => m.id === s.selectedModelId);
-      if (!model) {
-        return { statusMessage: 'Selecione um modelo para aplicar a rotação ideal' };
+      // Apenas Rotação Ideal (sem suportes): aplica em TODAS as peças selecionadas (inclusive em várias placas!)
+      if (selectedSet.size === 0) {
+        return { statusMessage: 'Selecione um ou mais modelos para aplicar a rotação ideal' };
       }
 
-      const result = findOptimalOrientation(model, s.supportSettings.overhangAngleDeg, s.printer);
-      if (!result) return s;
-
       const targetBottom = Math.max(s.supportSettings.zLiftMm, 0);
-      const exactY = computeCenterYForBottom(
-        model.geometryId,
-        result.rotation,
-        model.scale,
-        targetBottom
-      );
+      let orientedCount = 0;
+      let removedAnySupports = false;
+      let lastAngleSummary = '';
+      let lastReductionPct = 0;
 
-      const updatedModels = plate.models.map((m) =>
-        m.id === model.id
-          ? {
-              ...m,
-              rotation: result.rotation,
-              position: [m.position[0], exactY, m.position[2]] as Vec3,
-            }
-          : m
-      );
+      const nextPlates = s.plates.map((p) => {
+        let plateChanged = false;
+        let updatedPlate: Plate = p;
+        const nextModels = p.models.map((m) => {
+          if (!selectedSet.has(m.id)) return m;
+          const result = findOptimalOrientation(m, s.supportSettings.overhangAngleDeg, s.printer);
+          if (!result) return m;
+          plateChanged = true;
+          orientedCount++;
+          lastAngleSummary = result.angleSummary;
+          lastReductionPct = result.overhangReductionPct;
+          const exactY = computeCenterYForBottom(
+            m.geometryId,
+            result.rotation,
+            m.scale,
+            targetBottom
+          );
+          if (updatedPlate.supports.some((sup) => sup.modelId === m.id)) {
+            removedAnySupports = true;
+            updatedPlate = {
+              ...updatedPlate,
+              ...removeSupportsForModel(updatedPlate, m.id, s.supportSettings),
+            };
+          }
+          return {
+            ...m,
+            rotation: result.rotation,
+            position: [m.position[0], exactY, m.position[2]] as Vec3,
+          };
+        });
+        return plateChanged ? { ...updatedPlate, models: nextModels } : p;
+      });
 
-      const hadSupports = plate.supports.some((sup) => sup.modelId === model.id);
+      if (orientedCount === 0) return s;
+
       return {
-        plates: s.plates.map((p) =>
-          p.id === s.activePlateId
-            ? {
-                ...p,
-                models: updatedModels,
-                ...(hadSupports ? removeSupportsForModel(p, model.id, s.supportSettings) : {}),
-              }
-            : p
-        ),
+        plates: nextPlates,
         selectedSupportIds: [],
         historyPast: [...s.historyPast, snap].slice(-30),
         historyFuture: [],
-        statusMessage: hadSupports
-          ? `Rotação Ideal (${result.angleSummary}) • Suportes antigos removidos automaticamente`
-          : `Rotação Ideal aplicada (${result.angleSummary}) • Overhangs reduzidos em ${result.overhangReductionPct.toFixed(0)}%`,
+        statusMessage:
+          orientedCount > 1
+            ? `Rotação Ideal aplicada em ${orientedCount} peças${removedAnySupports ? ' • Suportes antigos removidos' : ''}`
+            : removedAnySupports
+            ? `Rotação Ideal (${lastAngleSummary}) • Suportes antigos removidos automaticamente`
+            : `Rotação Ideal aplicada (${lastAngleSummary}) • Overhangs reduzidos em ${lastReductionPct.toFixed(0)}%`,
       };
     }),
 
