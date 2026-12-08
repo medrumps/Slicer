@@ -141,7 +141,12 @@ export function buildPlateStageGroup(
     mesh.scale.set(...m.scale);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    mesh.userData = { kind: 'model', modelId: m.id, plateId: plate.id };
+    mesh.userData = {
+      kind: 'model',
+      modelId: m.id,
+      plateId: plate.id,
+      sharedGeometry: renderGeo === baseGeo,
+    };
 
     group.add(mesh);
     modelMeshes.set(m.id, mesh);
@@ -170,6 +175,7 @@ export function buildPlateStageGroup(
       backMesh.rotation.set(...m.rotation);
       backMesh.scale.set(...m.scale);
       backMesh.renderOrder = 1;
+      backMesh.userData = { sharedGeometry: true };
       group.add(backMesh);
 
       const frontMat = new THREE.MeshBasicMaterial({
@@ -184,6 +190,7 @@ export function buildPlateStageGroup(
       frontMesh.rotation.set(...m.rotation);
       frontMesh.scale.set(...m.scale);
       frontMesh.renderOrder = 1;
+      frontMesh.userData = { sharedGeometry: true };
       group.add(frontMesh);
     }
 
@@ -198,6 +205,7 @@ export function buildPlateStageGroup(
 
       const selBoxGeo = new THREE.BoxGeometry(boxSize.x + 0.6, boxSize.y + 0.6, boxSize.z + 0.6);
       const selEdges = new THREE.EdgesGeometry(selBoxGeo);
+      selBoxGeo.dispose();
       const selWire = new THREE.LineSegments(
         selEdges,
         new THREE.LineBasicMaterial({

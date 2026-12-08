@@ -212,7 +212,7 @@ export const createModelSlice: StateCreator<
   scaleAssemblyToHeight: (targetHeightMm) =>
     set((s) => {
       if (!Number.isFinite(targetHeightMm) || targetHeightMm <= 1) return s;
-      const stats = computeAssemblyStats(s.plates);
+      const stats = computeAssemblyStats(s.plates, s.assemblyRotateX90);
       if (stats.modelCount === 0 || stats.heightMm <= 0.1) return s;
 
       const factor = targetHeightMm / stats.heightMm;

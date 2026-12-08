@@ -29,6 +29,7 @@ export const useSlicerStore = create<SlicerState>((...a) => ({
   showOverhangHeatmap: false,
   showBuildVolume: true,
   assemblyPreview: false,
+  assemblyRotateX90: false,
   xrayMode: false,
   clippingPercent: 100,
   hollowWallMm: 2.0,

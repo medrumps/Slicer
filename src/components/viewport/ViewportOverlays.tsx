@@ -38,6 +38,7 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
   const plates = useSlicerStore((s) => s.plates);
   const activePlateId = useSlicerStore((s) => s.activePlateId);
   const assemblyPreview = useSlicerStore((s) => s.assemblyPreview);
+  const assemblyRotateX90 = useSlicerStore((s) => s.assemblyRotateX90);
   const showOverhangHeatmap = useSlicerStore((s) => s.showOverhangHeatmap);
   const showBuildVolume = useSlicerStore((s) => s.showBuildVolume);
   const xrayMode = useSlicerStore((s) => s.xrayMode);
@@ -49,6 +50,7 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
   const dropSelectedModelToBed = useSlicerStore((s) => s.dropSelectedModelToBed);
   const autoArrangeActivePlate = useSlicerStore((s) => s.autoArrangeActivePlate);
   const toggleAssemblyPreview = useSlicerStore((s) => s.toggleAssemblyPreview);
+  const toggleAssemblyRotateX90 = useSlicerStore((s) => s.toggleAssemblyRotateX90);
   const toggleXrayMode = useSlicerStore((s) => s.toggleXrayMode);
   const toggleOverhangHeatmap = useSlicerStore((s) => s.toggleOverhangHeatmap);
   const toggleBuildVolume = useSlicerStore((s) => s.toggleBuildVolume);
@@ -68,7 +70,10 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
   const currentCutMm = (clippingPercent / 100) * maxPlateY;
   const currentCutLayer = Math.max(1, Math.round(currentCutMm / Math.max(0.01, layerHeightMm)));
 
-  const assemblyStats = useMemo(() => computeAssemblyStats(plates), [plates]);
+  const assemblyStats = useMemo(
+    () => computeAssemblyStats(plates, assemblyRotateX90),
+    [plates, assemblyRotateX90]
+  );
   const [targetHeightStr, setTargetHeightStr] = useState('');
 
   useEffect(() => {
@@ -120,16 +125,29 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
             </div>
           </div>
 
-          <div className="text-[10px] leading-snug text-slate-400">
-            {assemblyStats.hasOriginalCoords ? (
-              <span className="text-emerald-300/90">
-                ✓ Coordenadas originais detectadas ({assemblyStats.modelCount} peças).
-              </span>
-            ) : (
-              <span className="text-amber-300/90">
-                ⚠ Peças exportadas centralizadas em (0,0,0) — altura baseada na maior peça.
-              </span>
-            )}
+          <div className="flex items-center justify-between gap-2 text-[10px] leading-snug text-slate-400">
+            <span>
+              {assemblyStats.hasOriginalCoords ? (
+                <span className="text-emerald-300/90">
+                  ✓ Coordenadas originais ({assemblyStats.modelCount} peças).
+                </span>
+              ) : (
+                <span className="text-amber-300/90">
+                  ⚠ Peças zeradas em (0,0,0).
+                </span>
+              )}
+            </span>
+            <button
+              onClick={toggleAssemblyRotateX90}
+              title="Alterna entre STLs Z-up padrão e STLs exportados do ZBrush em Y-up"
+              className={`shrink-0 px-2 py-0.5 rounded border text-[10px] font-semibold cursor-pointer transition ${
+                assemblyRotateX90
+                  ? 'bg-sky-500/25 border-sky-400/60 text-sky-200'
+                  : 'bg-slate-800 border-slate-700 text-slate-300 hover:text-white'
+              }`}
+            >
+              {assemblyRotateX90 ? 'Y-up (ZBrush)' : 'Girar 90°'}
+            </button>
           </div>
 
           <div className="pt-1 border-t border-slate-800 space-y-1.5">

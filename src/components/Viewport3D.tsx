@@ -28,6 +28,7 @@ export const Viewport3D: React.FC = () => {
   const showOverhangHeatmap = useSlicerStore((s) => s.showOverhangHeatmap);
   const showBuildVolume = useSlicerStore((s) => s.showBuildVolume);
   const assemblyPreview = useSlicerStore((s) => s.assemblyPreview);
+  const assemblyRotateX90 = useSlicerStore((s) => s.assemblyRotateX90);
   const xrayMode = useSlicerStore((s) => s.xrayMode);
   const clippingPercent = useSlicerStore((s) => s.clippingPercent);
   const overhangAngleDeg = useSlicerStore((s) => s.supportSettings.overhangAngleDeg);
@@ -440,6 +441,23 @@ export const Viewport3D: React.FC = () => {
     if (!content || !transform) return;
 
     transform.detach();
+    // Dispose temporary cloned geometries & materials to prevent WebGL VRAM leaks on 800k-tri meshes
+    const disposedMats = new Set<THREE.Material>();
+    content.traverse((obj) => {
+      const m = obj as THREE.Mesh | THREE.Line | THREE.LineSegments;
+      if (m.geometry && !m.userData?.sharedGeometry) {
+        m.geometry.dispose();
+      }
+      if (m.material) {
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        for (const mat of mats) {
+          if (!disposedMats.has(mat)) {
+            disposedMats.add(mat);
+            mat.dispose();
+          }
+        }
+      }
+    });
     while (content.children.length > 0) {
       content.remove(content.children[0]);
     }
@@ -450,7 +468,7 @@ export const Viewport3D: React.FC = () => {
     activeModelMeshesRef.current.clear();
 
     if (assemblyPreview) {
-      content.add(buildAssemblyStage(plates));
+      content.add(buildAssemblyStage(plates, assemblyRotateX90));
       pickablesRef.current = { models: [], supports: [], floors: [] };
       return;
     }
@@ -528,6 +546,7 @@ export const Viewport3D: React.FC = () => {
     showOverhangHeatmap,
     showBuildVolume,
     assemblyPreview,
+    assemblyRotateX90,
     xrayMode,
     clippingPercent,
     overhangAngleDeg,

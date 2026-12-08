@@ -37,6 +37,7 @@ export const createPlateSlice: StateCreator<
     | 'toggleOverhangHeatmap'
     | 'toggleBuildVolume'
     | 'toggleAssemblyPreview'
+    | 'toggleAssemblyRotateX90'
     | 'setStatusMessage'
     | 'addPlate'
     | 'duplicatePlate'
@@ -84,17 +85,43 @@ export const createPlateSlice: StateCreator<
 
   saveProject: () => {
     const s = get();
-    exportProjectToFile({
-      printer: s.printer,
-      printSettings: s.printSettings,
-      supportSettings: s.supportSettings,
-      activePlateId: s.activePlateId,
-      plates: s.plates,
+    set({
+      loadingTitle: 'Salvando Projeto (.resinflow)',
+      loadingBanner: `Comprimindo ${s.plates.length} placa(s) em GZIP...`,
+      loadingProgress: null,
     });
-    set({ statusMessage: `Projeto salvo (${s.plates.length} placas em .resinflow)` });
+    void (async () => {
+      try {
+        await exportProjectToFile({
+          printer: s.printer,
+          printSettings: s.printSettings,
+          supportSettings: s.supportSettings,
+          activePlateId: s.activePlateId,
+          plates: s.plates,
+        });
+        set({
+          loadingBanner: null,
+          loadingTitle: null,
+          loadingProgress: null,
+          statusMessage: `Projeto salvo compactado (${s.plates.length} placas em .resinflow)`,
+        });
+      } catch (err) {
+        set({
+          loadingBanner: null,
+          loadingTitle: null,
+          loadingProgress: null,
+          statusMessage: err instanceof Error ? err.message : 'Erro ao salvar projeto',
+        });
+      }
+    })();
   },
 
   loadProject: async (file) => {
+    set({
+      loadingTitle: 'Abrindo Projeto (.resinflow)',
+      loadingBanner: `Carregando "${file.name}" (${(file.size / (1024 * 1024)).toFixed(1)} MB)...`,
+      loadingProgress: null,
+    });
     try {
       const loaded = await importProjectFromFile(file);
       const firstId = loaded.plates[0]?.models[0]?.id ?? null;
@@ -109,10 +136,16 @@ export const createPlateSlice: StateCreator<
         selectedSupportIds: [],
         historyPast: [],
         historyFuture: [],
+        loadingBanner: null,
+        loadingTitle: null,
+        loadingProgress: null,
         statusMessage: `Projeto carregado: ${file.name} (${loaded.plates.length} placas)`,
       });
     } catch (err) {
       set({
+        loadingBanner: null,
+        loadingTitle: null,
+        loadingProgress: null,
         statusMessage: err instanceof Error ? err.message : 'Erro ao abrir arquivo .resinflow',
       });
     }
@@ -199,6 +232,14 @@ export const createPlateSlice: StateCreator<
       statusMessage: !s.assemblyPreview
         ? 'Prévia Montada ativa — conferindo altura real da peça sem alterar suas placas'
         : 'Voltando às placas de impressão',
+    })),
+
+  toggleAssemblyRotateX90: () =>
+    set((s) => ({
+      assemblyRotateX90: !s.assemblyRotateX90,
+      statusMessage: !s.assemblyRotateX90
+        ? 'Montagem girada +90° (modo ZBrush Y-up)'
+        : 'Montagem no eixo padrão (Z-up)',
     })),
 
   setStatusMessage: (msg) => set({ statusMessage: msg }),

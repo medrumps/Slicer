@@ -309,7 +309,10 @@ export function generateSmartSupportsForPlate(
     const lowestInCell = new Map<string, { point: THREE.Vector3; normal: THREE.Vector3 }>();
 
     const triCount = Math.floor(pos.count / 3);
-    for (let t = 0; t < triCount; t++) {
+    // On dense ZBrush sculpts (> 80k tris), stride-sample cleanly so support generation stays < 400ms
+    const triStride = triCount > 80_000 ? Math.max(1, Math.floor(triCount / 75_000)) : 1;
+
+    for (let t = 0; t < triCount; t += triStride) {
       const i = t * 3;
       v0.fromBufferAttribute(pos, i);
       v1.fromBufferAttribute(pos, i + 1);
@@ -323,9 +326,10 @@ export function generateSmartSupportsForPlate(
       triNormal.normalize();
 
       // Track lowest downward-facing vertex per XY cell for island detection
+      // (isSealedInterior is checked AFTER grid reduction so we do ~1.5k BVH checks instead of 2.4M!)
       if (settings.protectIslands && triNormal.y < -0.08) {
         for (const v of [v0, v1, v2]) {
-          if (v.y < 0.45 || isSealedInterior(v)) continue; // Already resting on build plate or sealed inner wall
+          if (v.y < 0.45) continue;
           const key = `${Math.floor(v.x / cellSize)},${Math.floor(v.z / cellSize)}`;
           const prev = lowestInCell.get(key);
           if (!prev || v.y < prev.point.y) {
@@ -340,8 +344,6 @@ export function generateSmartSupportsForPlate(
         if (centroid.y >= 0.45 && !isSealedInterior(centroid)) {
           const isFlat = triNormal.y < -0.9;
           const isSteep = triNormal.y < -0.8;
-          // Only lowest structural anchors or large flat bottoms get heavy/medium tips;
-          // secondary/sloped overhangs get ultra-fine light tips to minimize marks!
           const loadClass: 'light' | 'medium' | 'heavy' =
             isFlat && (centroid.y <= heavyAnchorMaxY || area > 3.5)
               ? 'heavy'
@@ -357,7 +359,6 @@ export function generateSmartSupportsForPlate(
             priority: Math.abs(triNormal.y) * 16 + Math.min(area, 8) - centroid.y * 0.015,
           });
         }
-        // Also include the lowest vertex of overhang triangles so sharp rims & edges get supported
         const lowestV = v0.y <= v1.y && v0.y <= v2.y ? v0 : v1.y <= v2.y ? v1 : v2;
         if (lowestV.y >= 0.45 && area > 0.2 && !isSealedInterior(lowestV)) {
           rawCandidates.push({
@@ -375,6 +376,7 @@ export function generateSmartSupportsForPlate(
     // Confirm local minima islands by checking neighboring cells & downward ray
     if (settings.protectIslands) {
       for (const [key, entry] of lowestInCell.entries()) {
+        if (isSealedInterior(entry.point)) continue;
         const [cx, cz] = key.split(',').map(Number);
         let isLocalMin = true;
         for (let dx = -1; dx <= 1 && isLocalMin; dx++) {

@@ -255,6 +255,7 @@ export interface SlicerState {
   showOverhangHeatmap: boolean;
   showBuildVolume: boolean;
   assemblyPreview: boolean;
+  assemblyRotateX90: boolean;
   xrayMode: boolean;
   clippingPercent: number;
   hollowWallMm: number;
@@ -289,6 +290,7 @@ export interface SlicerState {
   toggleOverhangHeatmap: () => void;
   toggleBuildVolume: () => void;
   toggleAssemblyPreview: () => void;
+  toggleAssemblyRotateX90: () => void;
   setStatusMessage: (msg: string | null) => void;
   addPlate: () => void;
   duplicatePlate: (plateId: string) => void;

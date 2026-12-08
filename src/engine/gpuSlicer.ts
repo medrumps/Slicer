@@ -45,6 +45,7 @@ function buildSliceScenes(plate: Plate): {
   backScene: THREE.Scene;
   frontScene: THREE.Scene;
   maxHeightMm: number;
+  cleanup: () => void;
 } {
   const backScene = new THREE.Scene();
   const frontScene = new THREE.Scene();
@@ -108,7 +109,13 @@ function buildSliceScenes(plate: Plate): {
     frontScene.add(new THREE.Mesh(suppGeo, frontMat));
   }
 
-  return { backScene, frontScene, maxHeightMm };
+  const cleanup = () => {
+    suppGeo?.dispose();
+    backMat.dispose();
+    frontMat.dispose();
+  };
+
+  return { backScene, frontScene, maxHeightMm, cleanup };
 }
 
 /**
@@ -185,7 +192,7 @@ function createGpuLayerRenderer(
   width: number,
   height: number
 ) {
-  const { backScene, frontScene, maxHeightMm } = buildSliceScenes(plate);
+  const { backScene, frontScene, maxHeightMm, cleanup } = buildSliceScenes(plate);
 
   const renderer = new THREE.WebGLRenderer({
     antialias: false,
@@ -212,20 +219,19 @@ function createGpuLayerRenderer(
   // Fullscreen white quad scene using Three.js native stencilFunc = NotEqual 0
   const quadScene = new THREE.Scene();
   const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  const quadMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(2, 2),
-    new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      depthTest: false,
-      depthWrite: false,
-      stencilWrite: true,
-      stencilRef: 0,
-      stencilFunc: THREE.NotEqualStencilFunc,
-      stencilFail: THREE.KeepStencilOp,
-      stencilZFail: THREE.KeepStencilOp,
-      stencilZPass: THREE.KeepStencilOp,
-    })
-  );
+  const quadGeo = new THREE.PlaneGeometry(2, 2);
+  const quadMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    depthTest: false,
+    depthWrite: false,
+    stencilWrite: true,
+    stencilRef: 0,
+    stencilFunc: THREE.NotEqualStencilFunc,
+    stencilFail: THREE.KeepStencilOp,
+    stencilZFail: THREE.KeepStencilOp,
+    stencilZPass: THREE.KeepStencilOp,
+  });
+  const quadMesh = new THREE.Mesh(quadGeo, quadMat);
   quadScene.add(quadMesh);
 
   const rgbaBuf = new Uint8Array(width * height * 4);
@@ -299,7 +305,11 @@ function createGpuLayerRenderer(
   };
 
   const dispose = () => {
+    cleanup();
+    quadGeo.dispose();
+    quadMat.dispose();
     renderer.dispose();
+    renderer.forceContextLoss();
   };
 
   return { maxHeightMm, renderSliceMask, dispose };

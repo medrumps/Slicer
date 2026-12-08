@@ -8,9 +8,9 @@ import { computeAssemblyStats } from '../../engine/assemblyEngine';
  * across all plates at their original STL/OBJ coordinates (scaled to current print scale)
  * with a floor grid, bounding wireframe, and vertical height ruler bar.
  */
-export function buildAssemblyStage(plates: Plate[]): THREE.Group {
+export function buildAssemblyStage(plates: Plate[], rotateX90 = false): THREE.Group {
   const group = new THREE.Group();
-  const stats = computeAssemblyStats(plates);
+  const stats = computeAssemblyStats(plates, rotateX90);
 
   // Studio floor grid
   const floorSize = Math.max(220, Math.ceil(Math.max(stats.widthMm, stats.depthMm) * 1.8 / 20) * 20);
@@ -53,12 +53,15 @@ export function buildAssemblyStage(plates: Plate[]): THREE.Group {
     });
 
     const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(
-      oc[0] * sx - stats.centerX,
-      oc[1] * sy - stats.minY,
-      oc[2] * sz - stats.centerZ
-    );
+    const px = oc[0] * sx - stats.centerX;
+    const py = (rotateX90 ? -oc[2] * sz : oc[1] * sy) - stats.minY;
+    const pz = (rotateX90 ? oc[1] * sy : oc[2] * sz) - stats.centerZ;
+    mesh.position.set(px, py, pz);
+    if (rotateX90) {
+      mesh.rotation.x = Math.PI / 2;
+    }
     mesh.scale.set(sx, sy, sz);
+    mesh.userData = { sharedGeometry: true };
     group.add(mesh);
   }
 

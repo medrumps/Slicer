@@ -26,10 +26,20 @@ export interface CTBExportInput {
  */
 export function encodeCtbRle7(mask: Uint8Array): { rle: Uint8Array; litPixels: number } {
   const len = mask.length;
-  // Worst-case allocation is rarely needed; grow dynamically with chunks
-  const out: number[] = [];
-  let litPixels = 0;
+  // Pre-allocated growable typed buffer (avoids millions of boxed JS numbers & GC spikes)
+  let cap = Math.max(4096, Math.min(len, 65536));
+  let buf = new Uint8Array(cap);
+  let pos = 0;
 
+  const ensureCap = (need: number) => {
+    if (pos + need <= cap) return;
+    while (pos + need > cap) cap *= 2;
+    const next = new Uint8Array(cap);
+    next.set(buf.subarray(0, pos));
+    buf = next;
+  };
+
+  let litPixels = 0;
   let i = 0;
   while (i < len) {
     // Map 0..255 -> 7-bit 0..127
@@ -40,30 +50,31 @@ export function encodeCtbRle7(mask: Uint8Array): { rle: Uint8Array; litPixels: n
     }
     if (g > 0) litPixels += run;
 
+    ensureCap(6);
     if (run === 1) {
-      out.push(g & 0x7f);
+      buf[pos++] = g & 0x7f;
     } else {
-      out.push((g & 0x7f) | 0x80);
+      buf[pos++] = (g & 0x7f) | 0x80;
       if (run <= 0x7f) {
-        out.push(run);
+        buf[pos++] = run;
       } else if (run <= 0x3fff) {
-        out.push(((run >> 8) & 0x3f) | 0x80);
-        out.push(run & 0xff);
+        buf[pos++] = ((run >> 8) & 0x3f) | 0x80;
+        buf[pos++] = run & 0xff;
       } else if (run <= 0x1fffff) {
-        out.push(((run >> 16) & 0x1f) | 0xc0);
-        out.push((run >> 8) & 0xff);
-        out.push(run & 0xff);
+        buf[pos++] = ((run >> 16) & 0x1f) | 0xc0;
+        buf[pos++] = (run >> 8) & 0xff;
+        buf[pos++] = run & 0xff;
       } else {
-        out.push(((run >> 24) & 0x0f) | 0xe0);
-        out.push((run >> 16) & 0xff);
-        out.push((run >> 8) & 0xff);
-        out.push(run & 0xff);
+        buf[pos++] = ((run >> 24) & 0x0f) | 0xe0;
+        buf[pos++] = (run >> 16) & 0xff;
+        buf[pos++] = (run >> 8) & 0xff;
+        buf[pos++] = run & 0xff;
       }
     }
     i += run;
   }
 
-  return { rle: new Uint8Array(out), litPixels };
+  return { rle: buf.slice(0, pos), litPixels };
 }
 
 /**

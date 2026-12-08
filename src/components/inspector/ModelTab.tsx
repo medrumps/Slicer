@@ -34,6 +34,7 @@ export const ModelTab: React.FC<ModelTabProps> = ({ selectedModel, totalModelCou
   const selectionMode = useSlicerStore((s) => s.selectionMode);
   const selectedModelIds = useSlicerStore((s) => s.selectedModelIds);
   const assemblyPreview = useSlicerStore((s) => s.assemblyPreview);
+  const assemblyRotateX90 = useSlicerStore((s) => s.assemblyRotateX90);
 
   const setSelectionMode = useSlicerStore((s) => s.setSelectionMode);
   const selectModel = useSlicerStore((s) => s.selectModel);
@@ -54,7 +55,10 @@ export const ModelTab: React.FC<ModelTabProps> = ({ selectedModel, totalModelCou
     [selectedModel]
   );
 
-  const assemblyStats = useMemo(() => computeAssemblyStats(plates), [plates]);
+  const assemblyStats = useMemo(
+    () => computeAssemblyStats(plates, assemblyRotateX90),
+    [plates, assemblyRotateX90]
+  );
 
   const applyDimensionMm = (axis: 'x' | 'y' | 'z', rawValue: string) => {
     setDimDraft(null);

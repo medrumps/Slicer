@@ -25,7 +25,7 @@ export interface AssemblyStats {
  * using each STL's preserved `originalCenter` and current scale — even after parts have
  * been rotated, elevated, or distributed across multiple build plates.
  */
-export function computeAssemblyStats(plates: Plate[]): AssemblyStats {
+export function computeAssemblyStats(plates: Plate[], rotateX90 = false): AssemblyStats {
   const models: ModelInstance[] = plates.flatMap((p) => p.models);
   if (models.length === 0) {
     return {
@@ -68,13 +68,14 @@ export function computeAssemblyStats(plates: Plate[]): AssemblyStats {
     const sy = Math.abs(m.scale[1]);
     const sz = Math.abs(m.scale[2]);
 
+    // When rotateX90 is true (ZBrush Y-up STLs), undo the -90° X import rotation: (x, y, z) -> (x, -z, y)
     const cx = oc[0] * sx;
-    const cy = oc[1] * sy;
-    const cz = oc[2] * sz;
+    const cy = rotateX90 ? -oc[2] * sz : oc[1] * sy;
+    const cz = rotateX90 ? oc[1] * sy : oc[2] * sz;
 
     const hx = (m.baseSize[0] * sx) / 2;
-    const hy = (m.baseSize[1] * sy) / 2;
-    const hz = (m.baseSize[2] * sz) / 2;
+    const hy = (rotateX90 ? m.baseSize[2] * sz : m.baseSize[1] * sy) / 2;
+    const hz = (rotateX90 ? m.baseSize[1] * sy : m.baseSize[2] * sz) / 2;
 
     minX = Math.min(minX, cx - hx);
     maxX = Math.max(maxX, cx + hx);

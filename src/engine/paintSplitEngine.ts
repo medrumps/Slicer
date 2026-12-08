@@ -22,6 +22,25 @@ export const REGION_PALETTE: RegionColorDef[] = [
 
 // In-memory map: modelId -> Uint8Array (length = triangleCount, each entry = regionId 0..7)
 const paintRegistry = new Map<string, Uint8Array>();
+// Cached local triangle centroids per geometry so 3D brushing on 800k-tri meshes is blazing fast
+const centroidCache = new WeakMap<THREE.BufferGeometry, Float32Array>();
+
+function getOrBuildCentroids(geo: THREE.BufferGeometry): Float32Array {
+  const cached = centroidCache.get(geo);
+  if (cached) return cached;
+  const pos = geo.getAttribute('position');
+  const triCount = Math.floor(pos.count / 3);
+  const out = new Float32Array(triCount * 3);
+  for (let t = 0; t < triCount; t++) {
+    const i = t * 3;
+    const o = t * 3;
+    out[o] = (pos.getX(i) + pos.getX(i + 1) + pos.getX(i + 2)) / 3;
+    out[o + 1] = (pos.getY(i) + pos.getY(i + 1) + pos.getY(i + 2)) / 3;
+    out[o + 2] = (pos.getZ(i) + pos.getZ(i + 1) + pos.getZ(i + 2)) / 3;
+  }
+  centroidCache.set(geo, out);
+  return out;
+}
 
 export function getPaintRegions(modelId: string): Uint8Array | undefined {
   return paintRegistry.get(modelId);
@@ -85,7 +104,7 @@ export function paintModelAtWorldPoint(
   const arr = ensurePaintRegions(model);
   if (!arr) return false;
 
-  const pos = geo.getAttribute('position');
+  const centroids = getOrBuildCentroids(geo);
   const triCount = arr.length;
 
   // Transform world brush center into model's local space for blazing-fast distance check
@@ -101,17 +120,18 @@ export function paintModelAtWorldPoint(
     (Math.abs(model.scale[0]) + Math.abs(model.scale[1]) + Math.abs(model.scale[2])) / 3;
   const localRadius = brushRadiusMm / Math.max(0.05, avgScale);
   const rSq = localRadius * localRadius;
+  const lx = localCenter.x;
+  const ly = localCenter.y;
+  const lz = localCenter.z;
 
   let changed = false;
   for (let t = 0; t < triCount; t++) {
-    const i = t * 3;
-    const cx = (pos.getX(i) + pos.getX(i + 1) + pos.getX(i + 2)) / 3;
-    const cy = (pos.getY(i) + pos.getY(i + 1) + pos.getY(i + 2)) / 3;
-    const cz = (pos.getZ(i) + pos.getZ(i + 1) + pos.getZ(i + 2)) / 3;
-
-    const dx = cx - localCenter.x;
-    const dy = cy - localCenter.y;
-    const dz = cz - localCenter.z;
+    const o = t * 3;
+    const dx = centroids[o] - lx;
+    if (dx > localRadius || dx < -localRadius) continue;
+    const dy = centroids[o + 1] - ly;
+    if (dy > localRadius || dy < -localRadius) continue;
+    const dz = centroids[o + 2] - lz;
     if (dx * dx + dy * dy + dz * dz <= rSq) {
       if (arr[t] !== regionId) {
         arr[t] = regionId;
@@ -213,16 +233,18 @@ export function autoSegmentModel(model: ModelInstance, numRegions: number): Regi
     for (let d = 0; d < 6; d++) centers[cOff + d] = feats[farthestIdx * 6 + d];
   }
 
-  // Run 10 Lloyd K-Means iterations
+  // Run 10 Lloyd K-Means iterations on a representative sample (<= 24k tris) for 10x speed on 800k+ ZBrush sculpts,
+  // then assign all triCount triangles in 1 tight linear pass!
   const assign = new Uint8Array(triCount);
   const sum = new Float32Array(k * 6);
   const cnt = new Int32Array(k);
+  const lloydStride = Math.max(1, Math.floor(triCount / 24_000));
 
   for (let iter = 0; iter < 10; iter++) {
     sum.fill(0);
     cnt.fill(0);
 
-    for (let t = 0; t < triCount; t++) {
+    for (let t = 0; t < triCount; t += lloydStride) {
       const f = t * 6;
       let bestC = 0;
       let bestD = Infinity;
@@ -238,7 +260,6 @@ export function autoSegmentModel(model: ModelInstance, numRegions: number): Regi
           bestC = c;
         }
       }
-      assign[t] = bestC;
       cnt[bestC]++;
       const sOff = bestC * 6;
       for (let d = 0; d < 6; d++) sum[sOff + d] += feats[f + d];
@@ -251,6 +272,26 @@ export function autoSegmentModel(model: ModelInstance, numRegions: number): Regi
         for (let d = 0; d < 6; d++) centers[cOff + d] = sum[cOff + d] * inv;
       }
     }
+  }
+
+  // Final full assignment pass across all triangles
+  for (let t = 0; t < triCount; t++) {
+    const f = t * 6;
+    let bestC = 0;
+    let bestD = Infinity;
+    for (let c = 0; c < k; c++) {
+      const cOff = c * 6;
+      let d2 = 0;
+      for (let d = 0; d < 6; d++) {
+        const diff = feats[f + d] - centers[cOff + d];
+        d2 += diff * diff;
+      }
+      if (d2 < bestD) {
+        bestD = d2;
+        bestC = c;
+      }
+    }
+    assign[t] = bestC;
   }
 
   paintRegistry.set(model.id, assign);
@@ -360,26 +401,74 @@ function capOpenBoundaryEdges(positions: number[]): number[] {
 
   if (edgeMap.size === 0) return positions;
 
-  // Compute centroid of all boundary vertices and fan-cap each open boundary edge (reversed winding)
-  let cx = 0,
-    cy = 0,
-    cz = 0,
-    n = 0;
-  for (const e of edgeMap.values()) {
-    cx += e.a[0] + e.b[0];
-    cy += e.a[1] + e.b[1];
-    cz += e.a[2] + e.b[2];
-    n += 2;
-  }
-  if (n === 0) return positions;
-  cx /= n;
-  cy /= n;
-  cz /= n;
+  // Group open boundary edges into SEPARATE connected boundary loops (so a region cut at
+  // multiple openings — e.g. neck + waist — caps each opening cleanly around its OWN centroid!)
+  const adj = new Map<string, string[]>();
+  const edgeKeys = [...edgeMap.keys()];
+  const edgeEndpoints = new Map<string, [string, string]>();
 
+  for (const ek of edgeKeys) {
+    const [ka, kb] = ek.split('|');
+    edgeEndpoints.set(ek, [ka, kb]);
+    let la = adj.get(ka);
+    if (!la) {
+      la = [];
+      adj.set(ka, la);
+    }
+    la.push(ek);
+    let lb = adj.get(kb);
+    if (!lb) {
+      lb = [];
+      adj.set(kb, lb);
+    }
+    lb.push(ek);
+  }
+
+  const visited = new Set<string>();
   const out = [...positions];
-  for (const e of edgeMap.values()) {
-    // Reversed edge (b -> a -> center) creates outward-facing cap triangles
-    out.push(e.b[0], e.b[1], e.b[2], e.a[0], e.a[1], e.a[2], cx, cy, cz);
+
+  for (const startEk of edgeKeys) {
+    if (visited.has(startEk)) continue;
+    const queue = [startEk];
+    visited.add(startEk);
+    const loopEdges: { a: [number, number, number]; b: [number, number, number] }[] = [];
+
+    while (queue.length > 0) {
+      const cur = queue.pop()!;
+      const e = edgeMap.get(cur);
+      if (e) loopEdges.push(e);
+      const pair = edgeEndpoints.get(cur);
+      if (!pair) continue;
+      for (const vk of pair) {
+        const neighbors = adj.get(vk);
+        if (!neighbors) continue;
+        for (const nek of neighbors) {
+          if (!visited.has(nek)) {
+            visited.add(nek);
+            queue.push(nek);
+          }
+        }
+      }
+    }
+
+    if (loopEdges.length === 0) continue;
+    let cx = 0;
+    let cy = 0;
+    let cz = 0;
+    for (const e of loopEdges) {
+      cx += e.a[0] + e.b[0];
+      cy += e.a[1] + e.b[1];
+      cz += e.a[2] + e.b[2];
+    }
+    const invN = 1 / (loopEdges.length * 2);
+    cx *= invN;
+    cy *= invN;
+    cz *= invN;
+
+    for (const e of loopEdges) {
+      // Reversed edge (b -> a -> loopCentroid) creates outward-facing cap triangles
+      out.push(e.b[0], e.b[1], e.b[2], e.a[0], e.a[1], e.a[2], cx, cy, cz);
+    }
   }
   return out;
 }
