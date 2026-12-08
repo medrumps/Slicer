@@ -8,9 +8,11 @@ import {
   Lock,
   Unlock,
   Ruler,
+  Layers,
 } from 'lucide-react';
 import { useSlicerStore } from '../../store/useSlicerStore';
 import { computeModelWorldBounds } from '../../engine/nestingEngine';
+import { computeAssemblyStats } from '../../engine/assemblyEngine';
 import { ModelInstance } from '../../types/slicer';
 import { PaintSplitCard } from './PaintSplitCard';
 
@@ -25,17 +27,21 @@ export const ModelTab: React.FC<ModelTabProps> = ({ selectedModel, totalModelCou
   const [cutNewPlate, setCutNewPlate] = useState(true);
   const [lockProportion, setLockProportion] = useState(true);
   const [dimDraft, setDimDraft] = useState<{ axis: 'x' | 'y' | 'z'; value: string } | null>(null);
+  const [assemblyHeightDraft, setAssemblyHeightDraft] = useState<string | null>(null);
 
   const plates = useSlicerStore((s) => s.plates);
   const activePlateId = useSlicerStore((s) => s.activePlateId);
   const selectionMode = useSlicerStore((s) => s.selectionMode);
   const selectedModelIds = useSlicerStore((s) => s.selectedModelIds);
+  const assemblyPreview = useSlicerStore((s) => s.assemblyPreview);
 
   const setSelectionMode = useSlicerStore((s) => s.setSelectionMode);
   const selectModel = useSlicerStore((s) => s.selectModel);
   const selectAllModelsAllPlates = useSlicerStore((s) => s.selectAllModelsAllPlates);
   const scaleSelectedModelsByFactor = useSlicerStore((s) => s.scaleSelectedModelsByFactor);
   const setSelectedModelsUniformScale = useSlicerStore((s) => s.setSelectedModelsUniformScale);
+  const scaleAssemblyToHeight = useSlicerStore((s) => s.scaleAssemblyToHeight);
+  const toggleAssemblyPreview = useSlicerStore((s) => s.toggleAssemblyPreview);
   const autoOrientSelectedModel = useSlicerStore((s) => s.autoOrientSelectedModel);
   const updateModelTransform = useSlicerStore((s) => s.updateModelTransform);
   const duplicateSelectedModel = useSlicerStore((s) => s.duplicateSelectedModel);
@@ -47,6 +53,8 @@ export const ModelTab: React.FC<ModelTabProps> = ({ selectedModel, totalModelCou
     () => (selectedModel ? computeModelWorldBounds(selectedModel) : null),
     [selectedModel]
   );
+
+  const assemblyStats = useMemo(() => computeAssemblyStats(plates), [plates]);
 
   const applyDimensionMm = (axis: 'x' | 'y' | 'z', rawValue: string) => {
     setDimDraft(null);
@@ -161,6 +169,69 @@ export const ModelTab: React.FC<ModelTabProps> = ({ selectedModel, totalModelCou
         <div className="px-2.5 py-1.5 rounded-md bg-amber-500/15 border border-amber-400/40 text-[11px] text-amber-200">
           <strong>{selectedModelIds.length} peças selecionadas:</strong> alterar Dimensões ou Escala
           abaixo redimensiona todas proporcionalmente!
+        </div>
+      )}
+
+      {/* Assembled Multi-Part Height Card */}
+      {totalModelCount >= 2 && (
+        <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/35 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold text-emerald-300 flex items-center gap-1.5">
+              <Layers className="w-3.5 h-3.5" /> Figura Montada ({totalModelCount} peças)
+            </span>
+            <button
+              onClick={toggleAssemblyPreview}
+              className={`px-2 py-0.5 rounded text-[10px] font-semibold transition cursor-pointer ${
+                assemblyPreview
+                  ? 'bg-emerald-400 text-slate-950'
+                  : 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/40'
+              }`}
+            >
+              {assemblyPreview ? 'Voltar às Placas' : 'Ver Montada 3D'}
+            </button>
+          </div>
+          <div className="flex items-center justify-between text-[11px] text-slate-300">
+            <span>Altura total atual:</span>
+            <span className="font-mono font-bold text-emerald-200">
+              {assemblyStats.heightMm.toFixed(1)} mm
+            </span>
+          </div>
+          <div className="flex gap-1.5">
+            <input
+              type="number"
+              step={1}
+              min={5}
+              max={1000}
+              placeholder="Altura final (mm)"
+              value={assemblyHeightDraft ?? assemblyStats.heightMm.toFixed(1)}
+              onFocus={() => setAssemblyHeightDraft(assemblyStats.heightMm.toFixed(1))}
+              onChange={(e) => setAssemblyHeightDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && assemblyHeightDraft) {
+                  scaleAssemblyToHeight(Number(assemblyHeightDraft));
+                  setAssemblyHeightDraft(null);
+                  (e.target as HTMLInputElement).blur();
+                }
+              }}
+              className="flex-1 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-xs font-mono text-white"
+            />
+            <button
+              onClick={() => {
+                const v = Number(assemblyHeightDraft ?? assemblyStats.heightMm);
+                if (Number.isFinite(v) && v > 1) scaleAssemblyToHeight(v);
+                setAssemblyHeightDraft(null);
+              }}
+              className="px-2.5 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[11px] transition cursor-pointer"
+            >
+              Ajustar Altura
+            </button>
+          </div>
+          {!assemblyStats.hasOriginalCoords && (
+            <p className="text-[10px] text-amber-300/80 leading-tight">
+              Nota: estas peças não possuem coordenadas de montagem separadas; o ajuste escala todas
+              pelo mesmo fator.
+            </p>
+          )}
         </div>
       )}
 

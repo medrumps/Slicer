@@ -7,6 +7,7 @@ import { computeRotatedVerticalBounds } from '../engine/geometryUtils';
 import { getPaintRegions, REGION_PALETTE } from '../engine/paintSplitEngine';
 import { Vec3 } from '../types/slicer';
 import { buildPlateStageGroup } from './viewport/buildPlateStage';
+import { buildAssemblyStage } from './viewport/buildAssemblyStage';
 import { ViewportOverlays } from './viewport/ViewportOverlays';
 
 export const Viewport3D: React.FC = () => {
@@ -26,6 +27,7 @@ export const Viewport3D: React.FC = () => {
   const paintVersion = useSlicerStore((s) => s.paintVersion);
   const showOverhangHeatmap = useSlicerStore((s) => s.showOverhangHeatmap);
   const showBuildVolume = useSlicerStore((s) => s.showBuildVolume);
+  const assemblyPreview = useSlicerStore((s) => s.assemblyPreview);
   const xrayMode = useSlicerStore((s) => s.xrayMode);
   const clippingPercent = useSlicerStore((s) => s.clippingPercent);
   const overhangAngleDeg = useSlicerStore((s) => s.supportSettings.overhangAngleDeg);
@@ -411,6 +413,12 @@ export const Viewport3D: React.FC = () => {
     const allFloors: THREE.Object3D[] = [];
     activeModelMeshesRef.current.clear();
 
+    if (assemblyPreview) {
+      content.add(buildAssemblyStage(plates));
+      pickablesRef.current = { models: [], supports: [], floors: [] };
+      return;
+    }
+
     const platesToRender =
       viewMode === 'overview' ? plates : plates.filter((p) => p.id === activePlateId);
     const gap = printer.widthMm + 28;
@@ -483,6 +491,7 @@ export const Viewport3D: React.FC = () => {
     paintVersion,
     showOverhangHeatmap,
     showBuildVolume,
+    assemblyPreview,
     xrayMode,
     clippingPercent,
     overhangAngleDeg,

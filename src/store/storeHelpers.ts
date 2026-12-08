@@ -254,6 +254,7 @@ export interface SlicerState {
   selectedSupportIds: string[];
   showOverhangHeatmap: boolean;
   showBuildVolume: boolean;
+  assemblyPreview: boolean;
   xrayMode: boolean;
   clippingPercent: number;
   hollowWallMm: number;
@@ -285,6 +286,7 @@ export interface SlicerState {
   setActiveTool: (tool: ActiveTool) => void;
   toggleOverhangHeatmap: () => void;
   toggleBuildVolume: () => void;
+  toggleAssemblyPreview: () => void;
   setStatusMessage: (msg: string | null) => void;
   addPlate: () => void;
   duplicatePlate: (plateId: string) => void;
@@ -297,6 +299,7 @@ export interface SlicerState {
   selectAllModelsAllPlates: () => void;
   scaleSelectedModelsByFactor: (fx: number, fy: number, fz: number) => void;
   setSelectedModelsUniformScale: (scaleVal: number) => void;
+  scaleAssemblyToHeight: (targetHeightMm: number) => void;
   importFiles: (files: FileList | File[]) => Promise<void>;
   addDemoModel: (kind: 'miniature-bust' | 'overhang-arch' | 'calibration-cube') => void;
   updateModelTransform: (

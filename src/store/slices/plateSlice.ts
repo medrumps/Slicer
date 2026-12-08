@@ -36,6 +36,7 @@ export const createPlateSlice: StateCreator<
     | 'setActiveTool'
     | 'toggleOverhangHeatmap'
     | 'toggleBuildVolume'
+    | 'toggleAssemblyPreview'
     | 'setStatusMessage'
     | 'addPlate'
     | 'duplicatePlate'
@@ -176,6 +177,7 @@ export const createPlateSlice: StateCreator<
       return {
         activePlateId: plateId,
         viewMode: 'single',
+        assemblyPreview: false,
         selectedModelId: firstId,
         selectedModelIds:
           s.selectionMode === 'multi' ? s.selectedModelIds : firstId ? [firstId] : [],
@@ -183,13 +185,21 @@ export const createPlateSlice: StateCreator<
       };
     }),
 
-  setViewMode: (mode) => set({ viewMode: mode }),
+  setViewMode: (mode) => set({ viewMode: mode, assemblyPreview: false }),
 
   setActiveTool: (tool) => set({ activeTool: tool }),
 
   toggleOverhangHeatmap: () => set((s) => ({ showOverhangHeatmap: !s.showOverhangHeatmap })),
 
   toggleBuildVolume: () => set((s) => ({ showBuildVolume: !s.showBuildVolume })),
+
+  toggleAssemblyPreview: () =>
+    set((s) => ({
+      assemblyPreview: !s.assemblyPreview,
+      statusMessage: !s.assemblyPreview
+        ? 'Prévia Montada ativa — conferindo altura real da peça sem alterar suas placas'
+        : 'Voltando às placas de impressão',
+    })),
 
   setStatusMessage: (msg) => set({ statusMessage: msg }),
 

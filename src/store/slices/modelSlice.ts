@@ -10,6 +10,7 @@ import {
 import { findOptimalOrientation } from '../../engine/orientEngine';
 import { cutModelWithKey } from '../../engine/cutEngine';
 import { computeCompactNesting, packModelsAcrossPlates } from '../../engine/nestingEngine';
+import { computeAssemblyStats } from '../../engine/assemblyEngine';
 import { generateSmartSupportsForPlate } from '../../engine/supportEngine';
 import {
   clonePlatesForHistory,
@@ -34,6 +35,7 @@ export const createModelSlice: StateCreator<
     | 'selectAllModelsAllPlates'
     | 'scaleSelectedModelsByFactor'
     | 'setSelectedModelsUniformScale'
+    | 'scaleAssemblyToHeight'
     | 'importFiles'
     | 'addDemoModel'
     | 'updateModelTransform'
@@ -207,6 +209,52 @@ export const createModelSlice: StateCreator<
       };
     }),
 
+  scaleAssemblyToHeight: (targetHeightMm) =>
+    set((s) => {
+      if (!Number.isFinite(targetHeightMm) || targetHeightMm <= 1) return s;
+      const stats = computeAssemblyStats(s.plates);
+      if (stats.modelCount === 0 || stats.heightMm <= 0.1) return s;
+
+      const factor = targetHeightMm / stats.heightMm;
+      if (!Number.isFinite(factor) || Math.abs(factor - 1) < 1e-4) return s;
+
+      const snap: HistorySnapshot = {
+        plates: clonePlatesForHistory(s.plates),
+        activePlateId: s.activePlateId,
+      };
+
+      let totalScaled = 0;
+      const nextPlates = s.plates.map((p) => {
+        if (p.models.length === 0) return p;
+        let updatedPlate: Plate = p;
+        const nextModels = p.models.map((m) => {
+          totalScaled++;
+          const nextScale: Vec3 = [
+            Math.max(0.05, Math.min(20, m.scale[0] * factor)),
+            Math.max(0.05, Math.min(20, m.scale[1] * factor)),
+            Math.max(0.05, Math.min(20, m.scale[2] * factor)),
+          ];
+          const safePos = clampPositionAbovePlate(m.geometryId, m.position, m.rotation, nextScale, 0);
+          if (updatedPlate.supports.some((sup) => sup.modelId === m.id)) {
+            updatedPlate = {
+              ...updatedPlate,
+              ...removeSupportsForModel(updatedPlate, m.id, s.supportSettings),
+            };
+          }
+          return { ...m, scale: nextScale, position: safePos };
+        });
+        return { ...updatedPlate, models: nextModels };
+      });
+
+      return {
+        plates: nextPlates,
+        historyPast: [...s.historyPast, snap].slice(-30),
+        historyFuture: [],
+        selectedSupportIds: [],
+        statusMessage: `Altura final do conjunto ajustada para ${targetHeightMm.toFixed(1)} mm (${totalScaled} peças escaladas em ${s.plates.length} placa(s))`,
+      };
+    }),
+
   importFiles: async (files) => {
     const fileArr = Array.from(files);
     const { activePlateId, supportSettings } = get();
@@ -231,6 +279,7 @@ export const createModelSlice: StateCreator<
             baseVolumeMm3: parsed.volumeMm3,
             originalVolumeMm3: parsed.volumeMm3,
             baseSize: parsed.size,
+            originalCenter: parsed.originalCenter,
             color: MODEL_COLORS[(plate?.models.length ?? 0) % MODEL_COLORS.length],
             hollow: defaultHollow(),
             drainHoles: [],

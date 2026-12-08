@@ -207,6 +207,8 @@ export interface ModelInstance {
   baseVolumeMm3: number;
   originalVolumeMm3: number;
   baseSize: Vec3; // [widthX, heightY, depthZ] at scale 1
+  /** Original mesh center in STL/OBJ world coordinates (Y-up) before centering, used to reconstruct assembled height */
+  originalCenter?: Vec3;
   color: string;
   hollow: HollowConfig;
   drainHoles: DrainHole[];

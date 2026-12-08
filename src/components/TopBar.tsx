@@ -141,7 +141,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenSlice }) => {
 
       {/* Right Actions: Undo/Redo, Project Save/Load, Import, Demos, Export */}
       <div className="flex items-center gap-1.5">
-        <div className="hidden xl:flex items-center gap-0.5 pr-1.5 border-r border-slate-800">
+        <div className="hidden lg:flex items-center gap-0.5 pr-1.5 border-r border-slate-800">
           <button
             onClick={undo}
             disabled={!canUndo}

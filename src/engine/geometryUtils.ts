@@ -60,6 +60,7 @@ export function normalizeGeometry(raw: THREE.BufferGeometry): {
   geometry: THREE.BufferGeometry;
   size: Vec3;
   volumeMm3: number;
+  originalCenter: Vec3;
 } {
   let geo = raw.index ? raw.toNonIndexed() : raw.clone();
   // Strip extra attributes like UVs to keep merge & rendering consistent
@@ -75,6 +76,7 @@ export function normalizeGeometry(raw: THREE.BufferGeometry): {
   bb.getCenter(center);
   bb.getSize(size);
 
+  const originalCenter: Vec3 = [center.x, center.y, center.z];
   geo.translate(-center.x, -center.y, -center.z);
   geo.computeVertexNormals();
   geo.computeBoundingBox();
@@ -85,6 +87,7 @@ export function normalizeGeometry(raw: THREE.BufferGeometry): {
     geometry: geo,
     size: [size.x, size.y, size.z],
     volumeMm3,
+    originalCenter,
   };
 }
 
@@ -95,6 +98,7 @@ export async function parseModelFile(file: File): Promise<{
   geometry: THREE.BufferGeometry;
   size: Vec3;
   volumeMm3: number;
+  originalCenter: Vec3;
   name: string;
 }> {
   const ext = file.name.split('.').pop()?.toLowerCase();
