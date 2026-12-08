@@ -101,7 +101,7 @@ export const RightPanel: React.FC = () => {
       </div>
 
       {/* Tab Body */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-4">
+      <div className="flex-1 overflow-y-auto p-3 pb-20 space-y-4">
         {tab === 'supports' && (
           <SupportsTab activePlate={activePlate} selectedModel={selectedModel} />
         )}
