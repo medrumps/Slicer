@@ -97,6 +97,9 @@ export const Viewport3D: React.FC = () => {
     const transform = new TransformControls(camera, renderer.domElement);
     transform.setSize(0.75);
 
+    let dragStartPos: THREE.Vector3 | null = null;
+    let siblingStarts: { mesh: THREE.Mesh; startPos: THREE.Vector3 }[] = [];
+
     transform.addEventListener('objectChange', () => {
       const obj = transform.object as THREE.Mesh | undefined;
       if (!obj || !obj.geometry) return;
@@ -106,11 +109,44 @@ export const Viewport3D: React.FC = () => {
         [obj.scale.x, obj.scale.y, obj.scale.z]
       );
       if (obj.position.y < -minY) obj.position.y = -minY;
+
+      // Live-move all other selected meshes on the active plate together while translating
+      if (transform.mode === 'translate' && dragStartPos && siblingStarts.length > 0) {
+        const dx = obj.position.x - dragStartPos.x;
+        const dy = obj.position.y - dragStartPos.y;
+        const dz = obj.position.z - dragStartPos.z;
+        for (const sib of siblingStarts) {
+          sib.mesh.position.set(sib.startPos.x + dx, sib.startPos.y + dy, sib.startPos.z + dz);
+          const sibBounds = computeRotatedVerticalBounds(
+            sib.mesh.geometry,
+            [sib.mesh.rotation.x, sib.mesh.rotation.y, sib.mesh.rotation.z],
+            [sib.mesh.scale.x, sib.mesh.scale.y, sib.mesh.scale.z]
+          );
+          if (sib.mesh.position.y < -sibBounds.minY) sib.mesh.position.y = -sibBounds.minY;
+        }
+      }
     });
 
     transform.addEventListener('dragging-changed', (event) => {
       orbit.enabled = !event.value;
-      if (!event.value && transform.object) {
+      if (event.value && transform.object) {
+        const obj = transform.object;
+        const primaryId = obj.userData.modelId as string | undefined;
+        dragStartPos = obj.position.clone();
+        siblingStarts = [];
+        const selIds = useSlicerStore.getState().selectedModelIds;
+        if (primaryId && selIds.length > 1 && selIds.includes(primaryId)) {
+          for (const sid of selIds) {
+            if (sid === primaryId) continue;
+            const sibMesh = activeModelMeshesRef.current.get(sid);
+            if (sibMesh) {
+              siblingStarts.push({ mesh: sibMesh, startPos: sibMesh.position.clone() });
+            }
+          }
+        }
+      } else if (!event.value && transform.object) {
+        dragStartPos = null;
+        siblingStarts = [];
         const obj = transform.object;
         const modelId = obj.userData.modelId as string | undefined;
         if (modelId) {

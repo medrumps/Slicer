@@ -386,6 +386,41 @@ export const createModelSlice: StateCreator<
         const dy = safePos[1] - prevModel.position[1];
         const dz = safePos[2] - prevModel.position[2];
 
+        // Multi-selection translation: move all other selected models on the active plate together!
+        const isMultiMove =
+          !rotChanged &&
+          !scaleChanged &&
+          s.selectedModelIds.length > 1 &&
+          s.selectedModelIds.includes(modelId) &&
+          (Math.abs(dx) > 1e-4 || Math.abs(dy) > 1e-4 || Math.abs(dz) > 1e-4);
+
+        if (isMultiMove) {
+          const selSet = new Set(s.selectedModelIds);
+          let updatedPlate: Plate = { ...p };
+          const multiModels = p.models.map((m) => {
+            if (!selSet.has(m.id)) return m;
+            const movedPos =
+              m.id === modelId
+                ? safePos
+                : clampPositionAbovePlate(
+                    m.geometryId,
+                    [m.position[0] + dx, m.position[1] + dy, m.position[2] + dz],
+                    m.rotation,
+                    m.scale,
+                    0
+                  );
+            const mdx = movedPos[0] - m.position[0];
+            const mdy = movedPos[1] - m.position[1];
+            const mdz = movedPos[2] - m.position[2];
+            updatedPlate = {
+              ...updatedPlate,
+              ...translateSupportsForModel(updatedPlate, m.id, mdx, mdy, mdz, s.supportSettings),
+            };
+            return { ...m, position: movedPos };
+          });
+          return { ...updatedPlate, models: multiModels };
+        }
+
         return {
           ...p,
           models,

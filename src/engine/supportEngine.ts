@@ -127,22 +127,23 @@ function findLowerSurfaceAnchor(
 }
 
 /**
- * Searches 16 directions × expanding rings for a 100% collision-free base point on the build plate
- * reachable from `topVec` with a printable angle (slope <= ~52° from vertical).
+ * Searches 16 directions × compact rings for a 100% collision-free base point on the build plate
+ * reachable from `topVec` while staying compact (never flaring far across the build plate).
  */
 function findCollisionFreeBase(
   topVec: THREE.Vector3,
   baseHeight: number,
   trunkRadius: number,
-  bvhs: MeshBVH[]
+  bvhs: MeshBVH[],
+  maxRadiusMm = 11
 ): THREE.Vector3 | null {
   const verticalBase = new THREE.Vector3(topVec.x, baseHeight, topVec.z);
   if (!cylinderHitsAnyMesh(topVec, verticalBase, trunkRadius, bvhs, 0.15, 0.2)) {
     return verticalBase;
   }
 
-  const maxHoriz = Math.min(38, Math.max(8, (topVec.y - baseHeight) * 1.15));
-  const rings = [3, 6, 10, 15, 21, 28, 36].filter((r) => r <= maxHoriz);
+  const maxHoriz = Math.min(maxRadiusMm, Math.max(3.5, (topVec.y - baseHeight) * 0.45));
+  const rings = [2, 4, 6.5, 9, 11].filter((r) => r <= maxHoriz + 0.01);
 
   for (const offset of rings) {
     for (let k = 0; k < 16; k++) {
@@ -161,8 +162,8 @@ function findCollisionFreeBase(
 }
 
 /**
- * For a tip trapped above a lower mesh section, searches outward for a collision-free 2-segment
- * escape path: `tipEnd -> escapeTop -> escapeBase`, where BOTH segments clear all meshes.
+ * For a tip trapped above a lower mesh section, searches tightly outward for a collision-free
+ * 2-segment escape path (`tipEnd -> escapeTop -> vertical drop to base`) hugging the silhouette.
  */
 function findEscapeTrunkForTip(
   tipEnd: THREE.Vector3,
@@ -173,20 +174,21 @@ function findEscapeTrunkForTip(
   bvhs: MeshBVH[]
 ): { top: THREE.Vector3; base: THREE.Vector3 } | null {
   const baseAngle = Math.atan2(normal.z, normal.x);
-  const escapeY = Math.max(baseHeight + 1.2, tipEnd.y - 2.6);
+  const escapeY = Math.max(baseHeight + 1.2, tipEnd.y - 2.4);
 
-  for (const r of [3.5, 7, 11, 16, 22, 29]) {
+  for (const r of [2.2, 4.2, 6.5, 9.5, 12.5]) {
     for (let k = 0; k < 16; k++) {
       const rad = baseAngle + (k * Math.PI * 2) / 16;
       const escapeTop = new THREE.Vector3(
         tipEnd.x + Math.cos(rad) * r,
-        Math.max(baseHeight + 1.2, Math.min(escapeY, tipEnd.y - r * 0.55)),
+        Math.max(baseHeight + 1.2, Math.min(escapeY, tipEnd.y - r * 0.65)),
         tipEnd.z + Math.sin(rad) * r
       );
       if (escapeTop.y >= tipEnd.y - 0.6) continue;
       if (cylinderHitsAnyMesh(tipEnd, escapeTop, branchRadius, bvhs, 0.2, 0.15)) continue;
 
-      const base = findCollisionFreeBase(escapeTop, baseHeight, trunkRadius, bvhs);
+      // Once clear of the silhouette, drop straight down (max 3.5mm base tweak) to save plate space!
+      const base = findCollisionFreeBase(escapeTop, baseHeight, trunkRadius, bvhs, 3.5);
       if (base) {
         return { top: escapeTop, base };
       }
