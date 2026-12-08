@@ -122,16 +122,33 @@ export const createSupportSlice: StateCreator<
 
   addManualSupportAt: (modelId, point, normal) =>
     set((s) => {
+      const activePlate = s.plates.find((p) => p.id === s.activePlateId);
+      if (!activePlate) return s;
+
+      const created = createManualSupport(
+        modelId,
+        point,
+        normal,
+        s.supportSettings,
+        activePlate.models
+      );
+      if (!created) {
+        return {
+          statusMessage:
+            'Sem rota livre de colisão nesse ponto — suporte bloqueado para não atravessar a peça',
+        };
+      }
+
       const snap: HistorySnapshot = {
         plates: clonePlatesForHistory(s.plates),
         activePlateId: s.activePlateId,
       };
-      const { support, trunk } = createManualSupport(modelId, point, normal, s.supportSettings);
+      const { support, trunk } = created;
       return {
         plates: s.plates.map((p) => {
           if (p.id !== s.activePlateId) return p;
           const supports = [...p.supports, support];
-          const trunks = [...p.trunks, trunk];
+          const trunks = trunk ? [...p.trunks, trunk] : p.trunks;
           return {
             ...p,
             supports,
@@ -141,7 +158,9 @@ export const createSupportSlice: StateCreator<
         }),
         historyPast: [...s.historyPast, snap].slice(-30),
         historyFuture: [],
-        statusMessage: 'Suporte manual adicionado (Ctrl+Z para desfazer)',
+        statusMessage: support.isMiniSupport
+          ? 'Mini-suporte manual (peça-para-peça) adicionado sem colisão (Ctrl+Z para desfazer)'
+          : 'Suporte manual adicionado sem colisão (Ctrl+Z para desfazer)',
       };
     }),
 
@@ -162,15 +181,17 @@ export const createSupportSlice: StateCreator<
           continue;
         }
         added.push(pt);
-        const { support, trunk } = createManualSupport(
+        const created = createManualSupport(
           defaultModelId,
           pt,
           [0, -1, 0],
-          s.supportSettings
+          s.supportSettings,
+          plate.models
         );
-        support.isIsland = true;
-        newSupports.push(support);
-        newTrunks.push(trunk);
+        if (!created) continue;
+        created.support.isIsland = true;
+        newSupports.push(created.support);
+        if (created.trunk) newTrunks.push(created.trunk);
       }
 
       return {

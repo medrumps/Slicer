@@ -231,13 +231,42 @@ export function generateSmartSupportsForPlate(
     };
   }
 
-  const worldMeshes: { model: ModelInstance; geometry: THREE.BufferGeometry; bvh: MeshBVH }[] = [];
+  const worldMeshes: {
+    model: ModelInstance;
+    geometry: THREE.BufferGeometry;
+    bvh: MeshBVH;
+    outerShellBvh?: MeshBVH;
+    worldHoleCenters: { pos: THREE.Vector3; radius: number }[];
+  }[] = [];
+
   for (const m of models) {
-    // When enableInternalSupports is false, analyze the outer shell so we don't clutter hollow interiors.
-    // When enableInternalSupports is true on a hollowed model, analyze the hollowed mesh so the inner ceiling gets supported!
-    const useOriginal = !settings.enableInternalSupports && m.hollow.enabled;
-    const built = buildWorldMeshWithBVH(m, useOriginal);
-    if (built) worldMeshes.push({ model: m, ...built });
+    // ALWAYS analyze the real active geometry (`m.geometryId`) so drain-hole overhangs & CSG cuts are detected!
+    const built = buildWorldMeshWithBVH(m, false);
+    if (!built) continue;
+
+    let outerShellBvh: MeshBVH | undefined;
+    const worldHoleCenters: { pos: THREE.Vector3; radius: number }[] = [];
+
+    if (!settings.enableInternalSupports && m.hollow.enabled) {
+      const outerBuilt = buildWorldMeshWithBVH(m, true);
+      if (outerBuilt) outerShellBvh = outerBuilt.bvh;
+
+      const mat = new THREE.Matrix4().compose(
+        new THREE.Vector3(...m.position),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(...m.rotation)),
+        new THREE.Vector3(...m.scale)
+      );
+      const avgScale =
+        (Math.abs(m.scale[0]) + Math.abs(m.scale[1]) + Math.abs(m.scale[2])) / 3;
+      for (const h of m.drainHoles) {
+        worldHoleCenters.push({
+          pos: new THREE.Vector3(...h.localPoint).applyMatrix4(mat),
+          radius: (h.diameterMm * avgScale) * 0.85 + 1.0,
+        });
+      }
+    }
+
+    worldMeshes.push({ model: m, ...built, outerShellBvh, worldHoleCenters });
   }
 
   const allBvhs = worldMeshes.map((w) => w.bvh);
@@ -247,7 +276,19 @@ export function generateSmartSupportsForPlate(
   // Tighter spatial spacing so sharp rims & overhang spans never get skipped
   const spacingMm = 6.8 - settings.density * 4.4;
 
-  for (const { model, geometry, bvh } of worldMeshes) {
+  const hitOuter = { point: new THREE.Vector3(), distance: 0, faceIndex: 0 };
+
+  for (const { model, geometry, bvh, outerShellBvh, worldHoleCenters } of worldMeshes) {
+    // Helper: returns true if a point is on the sealed interior cavity wall (far from outer shell & drain holes)
+    const isSealedInterior = (p: THREE.Vector3): boolean => {
+      if (!outerShellBvh) return false;
+      for (const hc of worldHoleCenters) {
+        if (p.distanceTo(hc.pos) <= hc.radius) return false; // On or near a drain hole -> keep!
+      }
+      const c = outerShellBvh.closestPointToPoint(p, hitOuter);
+      return !!c && c.distance > 0.45;
+    };
+
     geometry.computeBoundingBox();
     const modelMinY = geometry.boundingBox ? geometry.boundingBox.min.y : 0;
     const modelMaxY = geometry.boundingBox ? geometry.boundingBox.max.y : 50;
@@ -284,7 +325,7 @@ export function generateSmartSupportsForPlate(
       // Track lowest downward-facing vertex per XY cell for island detection
       if (settings.protectIslands && triNormal.y < -0.08) {
         for (const v of [v0, v1, v2]) {
-          if (v.y < 0.45) continue; // Already resting on build plate
+          if (v.y < 0.45 || isSealedInterior(v)) continue; // Already resting on build plate or sealed inner wall
           const key = `${Math.floor(v.x / cellSize)},${Math.floor(v.z / cellSize)}`;
           const prev = lowestInCell.get(key);
           if (!prev || v.y < prev.point.y) {
@@ -296,7 +337,7 @@ export function generateSmartSupportsForPlate(
       // 2. Overhang face detection (centroid + lowest vertex of steep overhang edges/rims)
       if (triNormal.y <= criticalCos) {
         centroid.copy(v0).add(v1).add(v2).divideScalar(3);
-        if (centroid.y >= 0.45) {
+        if (centroid.y >= 0.45 && !isSealedInterior(centroid)) {
           const isFlat = triNormal.y < -0.9;
           const isSteep = triNormal.y < -0.8;
           // Only lowest structural anchors or large flat bottoms get heavy/medium tips;
@@ -318,7 +359,7 @@ export function generateSmartSupportsForPlate(
         }
         // Also include the lowest vertex of overhang triangles so sharp rims & edges get supported
         const lowestV = v0.y <= v1.y && v0.y <= v2.y ? v0 : v1.y <= v2.y ? v1 : v2;
-        if (lowestV.y >= 0.45 && area > 0.2) {
+        if (lowestV.y >= 0.45 && area > 0.2 && !isSealedInterior(lowestV)) {
           rawCandidates.push({
             modelId: model.id,
             point: lowestV.clone(),
@@ -471,8 +512,8 @@ export function generateSmartSupportsForPlate(
   const plateBoundTips: PendingTip[] = [];
 
   for (const tip of pendingTips) {
-    if (settings.enableMiniSupports && tip.tipEnd.y > 4.0) {
-      const hitPoint = findLowerSurfaceAnchor(tip.tipEnd, allBvhs, 1.2, 16.0);
+    if (settings.enableMiniSupports && tip.tipEnd.y > 2.5) {
+      const hitPoint = findLowerSurfaceAnchor(tip.tipEnd, allBvhs, 0.8, 18.0);
       if (
         hitPoint &&
         hitPoint.y > 1.2 &&
@@ -842,51 +883,145 @@ export function computeSupportStats(
 }
 
 /**
- * Creates a single manual support at a user-clicked 3D point on a model.
+ * Creates a single manual support at a user-clicked 3D point on a model,
+ * using the SAME strict BVH anti-collision router (direct base -> silhouette escape -> part-to-part mini-support)
+ * so manual supports NEVER spear through the model mesh!
  */
 export function createManualSupport(
   modelId: string,
   contactPoint: Vec3,
   contactNormal: Vec3,
-  settings: SupportSettings
-): { support: SupportItem; trunk: SupportTrunk } {
-  const trunkId = nextId('trk');
+  settings: SupportSettings,
+  plateModels: ModelInstance[] = []
+): { support: SupportItem; trunk: SupportTrunk | null } | null {
   const supId = nextId('sup');
-  const tipRadius = settings.tipDiameterMm / 2;
-  const branchRadius = Math.max(tipRadius * 1.45, (settings.shaftDiameterMm / 2) * 0.8);
+  const tipRadius = (settings.tipDiameterMm / 2) * 0.9;
+  const branchRadius = Math.max(tipRadius * 1.45, (settings.shaftDiameterMm / 2) * 0.72);
   const trunkRadius = settings.shaftDiameterMm / 2;
 
-  const tipLen = Math.min(2.0, Math.max(0.7, contactPoint[1] * 0.35));
-  const tipEnd: Vec3 = [
-    contactPoint[0] + contactNormal[0] * 0.3,
-    Math.max(settings.baseHeightMm + 0.5, contactPoint[1] - tipLen),
-    contactPoint[2] + contactNormal[2] * 0.3,
-  ];
+  const bvhs: MeshBVH[] = [];
+  for (const m of plateModels) {
+    const built = buildWorldMeshWithBVH(m, false);
+    if (built) bvhs.push(built.bvh);
+  }
 
-  const trunk: SupportTrunk = {
-    id: trunkId,
-    topPoint: tipEnd,
-    basePoint: [tipEnd[0], 0, tipEnd[2]],
-    radius: trunkRadius,
-    baseRadius: settings.baseDiameterMm / 2,
-    baseHeight: settings.baseHeightMm,
-    supportIds: [supId],
-  };
+  const cPt = new THREE.Vector3(...contactPoint);
+  const cNorm = new THREE.Vector3(...contactNormal).normalize();
+  const baseTipLen = Math.min(2.2, Math.max(0.75, cPt.y * 0.35));
 
-  const support: SupportItem = {
-    id: supId,
-    modelId,
-    contactPoint,
-    contactNormal,
-    tipEndPoint: tipEnd,
-    trunkId,
-    isIsland: false,
-    loadClass: 'medium',
-    tipRadius,
+  // Find a collision-free tip neck stepping outward along normal + downward
+  let tipEndVec = new THREE.Vector3(
+    cPt.x + cNorm.x * 0.35,
+    Math.max(settings.baseHeightMm + 0.5, cPt.y - baseTipLen),
+    cPt.z + cNorm.z * 0.35
+  );
+  if (bvhs.length > 0) {
+    for (const normalPush of [0.35, 0.75, 1.25]) {
+      const tipDir = new THREE.Vector3(cNorm.x * normalPush, -1, cNorm.z * normalPush).normalize();
+      const candEnd = cPt.clone().addScaledVector(tipDir, baseTipLen);
+      if (candEnd.y < settings.baseHeightMm + 0.4) {
+        candEnd.y = Math.max(settings.baseHeightMm + 0.25, cPt.y * 0.5);
+      }
+      if (!cylinderHitsAnyMesh(cPt, candEnd, tipRadius, bvhs, 0.35, 0.08)) {
+        tipEndVec = candEnd;
+        break;
+      }
+    }
+  }
+
+  const tipEnd: Vec3 = [tipEndVec.x, tipEndVec.y, tipEndVec.z];
+
+  // 1. Try direct collision-free trunk to build plate
+  const directBase =
+    bvhs.length > 0
+      ? findCollisionFreeBase(tipEndVec, settings.baseHeightMm, trunkRadius, bvhs, 11)
+      : new THREE.Vector3(tipEndVec.x, settings.baseHeightMm, tipEndVec.z);
+
+  if (directBase) {
+    const trunkId = nextId('trk');
+    const trunk: SupportTrunk = {
+      id: trunkId,
+      topPoint: tipEnd,
+      basePoint: [directBase.x, 0, directBase.z],
+      radius: trunkRadius,
+      baseRadius: settings.baseDiameterMm / 2,
+      baseHeight: settings.baseHeightMm,
+      supportIds: [supId],
+    };
+    const support: SupportItem = {
+      id: supId,
+      modelId,
+      contactPoint,
+      contactNormal,
+      tipEndPoint: tipEnd,
+      trunkId,
+      isIsland: false,
+      loadClass: 'medium',
+      tipRadius,
+      branchRadius,
+    };
+    return { support, trunk };
+  }
+
+  // 2. Try compact 2-segment escape path around the model silhouette
+  const escape = findEscapeTrunkForTip(
+    tipEndVec,
+    cNorm,
+    settings.baseHeightMm,
     branchRadius,
-  };
+    trunkRadius,
+    bvhs
+  );
+  if (escape) {
+    const trunkId = nextId('trk');
+    const trunk: SupportTrunk = {
+      id: trunkId,
+      topPoint: [escape.top.x, escape.top.y, escape.top.z],
+      basePoint: [escape.base.x, 0, escape.base.z],
+      radius: trunkRadius,
+      baseRadius: settings.baseDiameterMm / 2,
+      baseHeight: settings.baseHeightMm,
+      supportIds: [supId],
+    };
+    const support: SupportItem = {
+      id: supId,
+      modelId,
+      contactPoint,
+      contactNormal,
+      tipEndPoint: tipEnd,
+      trunkId,
+      isIsland: false,
+      loadClass: 'medium',
+      tipRadius,
+      branchRadius,
+    };
+    return { support, trunk };
+  }
 
-  return { support, trunk };
+  // 3. Fallback to collision-free part-to-part mini-support anchored on the lower mesh surface
+  const lowerAnchor = findLowerSurfaceAnchor(tipEndVec, bvhs, 0.8, 42.0);
+  if (
+    lowerAnchor &&
+    !cylinderHitsAnyMesh(tipEndVec, lowerAnchor, branchRadius * 0.8, bvhs, 0.15, 0.35)
+  ) {
+    const support: SupportItem = {
+      id: supId,
+      modelId,
+      contactPoint,
+      contactNormal,
+      tipEndPoint: tipEnd,
+      trunkId: 'mini',
+      isIsland: false,
+      isMiniSupport: true,
+      miniAnchorPoint: [lowerAnchor.x, lowerAnchor.y, lowerAnchor.z],
+      loadClass: 'light',
+      tipRadius,
+      branchRadius: branchRadius * 0.82,
+    };
+    return { support, trunk: null };
+  }
+
+  return null;
 }
 
 /**
