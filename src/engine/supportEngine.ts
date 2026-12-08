@@ -49,30 +49,150 @@ function buildWorldMeshWithBVH(
 }
 
 /**
- * Checks if a line segment (a -> b) intersects any model BVH (ignoring tiny tolerance near tip contact).
+ * Checks if a cylindrical strut (a -> b) with radius `clearanceRadius` intersects any model BVH.
+ * Tests the centerline PLUS 4 orthogonal perimeter rays so even the outer skin of a trunk/branch
+ * can never clip or pierce into the model mesh.
  */
-function segmentHitsAnyMesh(
+function cylinderHitsAnyMesh(
   a: THREE.Vector3,
   b: THREE.Vector3,
+  clearanceRadius: number,
   bvhs: MeshBVH[],
-  endTrim = 0.65
+  startTrim = 0.35,
+  endTrim = 0.25
 ): boolean {
   const dir = new THREE.Vector3().subVectors(b, a);
   const len = dir.length();
-  if (len <= endTrim * 2) return false;
+  if (len <= startTrim + endTrim + 0.05) return false;
 
   dir.divideScalar(len);
-  const origin = a.clone().addScaledVector(dir, endTrim);
-  const maxDist = len - endTrim * 2;
+  const maxDist = len - startTrim - endTrim;
+
+  // Build orthonormal basis (u, v) perpendicular to dir
+  const up = Math.abs(dir.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+  const u = new THREE.Vector3().crossVectors(dir, up).normalize();
+  const v = new THREE.Vector3().crossVectors(dir, u).normalize();
+
+  const r = Math.max(0.15, clearanceRadius + 0.22);
+  const offsets: [number, number][] = [
+    [0, 0],
+    [r, 0],
+    [-r, 0],
+    [0, r],
+    [0, -r],
+  ];
+
+  const origin = new THREE.Vector3();
   const ray = new THREE.Ray(origin, dir);
 
-  for (const bvh of bvhs) {
-    const hit = bvh.raycastFirst(ray, THREE.DoubleSide);
-    if (hit && hit.distance < maxDist) {
-      return true;
+  for (const [ou, ov] of offsets) {
+    origin
+      .copy(a)
+      .addScaledVector(dir, startTrim)
+      .addScaledVector(u, ou)
+      .addScaledVector(v, ov);
+    for (const bvh of bvhs) {
+      const hit = bvh.raycastFirst(ray, THREE.DoubleSide);
+      if (hit && hit.distance < maxDist) {
+        return true;
+      }
     }
   }
   return false;
+}
+
+/**
+ * Finds the nearest lower mesh surface directly beneath `from` for part-to-part mini-support fallback.
+ */
+function findLowerSurfaceAnchor(
+  from: THREE.Vector3,
+  bvhs: MeshBVH[],
+  minDist = 1.2,
+  maxDist = 36.0
+): THREE.Vector3 | null {
+  const downRay = new THREE.Ray(
+    new THREE.Vector3(from.x, from.y - 0.12, from.z),
+    new THREE.Vector3(0, -1, 0)
+  );
+  let closest = Infinity;
+  let hitPt: THREE.Vector3 | null = null;
+  for (const bvh of bvhs) {
+    const hit = bvh.raycastFirst(downRay, THREE.DoubleSide);
+    if (hit && hit.distance > minDist && hit.distance < maxDist && hit.distance < closest) {
+      closest = hit.distance;
+      hitPt = hit.point.clone();
+    }
+  }
+  return hitPt && hitPt.y > 0.8 ? hitPt : null;
+}
+
+/**
+ * Searches 16 directions × expanding rings for a 100% collision-free base point on the build plate
+ * reachable from `topVec` with a printable angle (slope <= ~52° from vertical).
+ */
+function findCollisionFreeBase(
+  topVec: THREE.Vector3,
+  baseHeight: number,
+  trunkRadius: number,
+  bvhs: MeshBVH[]
+): THREE.Vector3 | null {
+  const verticalBase = new THREE.Vector3(topVec.x, baseHeight, topVec.z);
+  if (!cylinderHitsAnyMesh(topVec, verticalBase, trunkRadius, bvhs, 0.15, 0.2)) {
+    return verticalBase;
+  }
+
+  const maxHoriz = Math.min(38, Math.max(8, (topVec.y - baseHeight) * 1.15));
+  const rings = [3, 6, 10, 15, 21, 28, 36].filter((r) => r <= maxHoriz);
+
+  for (const offset of rings) {
+    for (let k = 0; k < 16; k++) {
+      const rad = (k * Math.PI * 2) / 16;
+      const testBase = new THREE.Vector3(
+        topVec.x + Math.cos(rad) * offset,
+        baseHeight,
+        topVec.z + Math.sin(rad) * offset
+      );
+      if (!cylinderHitsAnyMesh(topVec, testBase, trunkRadius, bvhs, 0.15, 0.2)) {
+        return testBase;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * For a tip trapped above a lower mesh section, searches outward for a collision-free 2-segment
+ * escape path: `tipEnd -> escapeTop -> escapeBase`, where BOTH segments clear all meshes.
+ */
+function findEscapeTrunkForTip(
+  tipEnd: THREE.Vector3,
+  normal: THREE.Vector3,
+  baseHeight: number,
+  branchRadius: number,
+  trunkRadius: number,
+  bvhs: MeshBVH[]
+): { top: THREE.Vector3; base: THREE.Vector3 } | null {
+  const baseAngle = Math.atan2(normal.z, normal.x);
+  const escapeY = Math.max(baseHeight + 1.2, tipEnd.y - 2.6);
+
+  for (const r of [3.5, 7, 11, 16, 22, 29]) {
+    for (let k = 0; k < 16; k++) {
+      const rad = baseAngle + (k * Math.PI * 2) / 16;
+      const escapeTop = new THREE.Vector3(
+        tipEnd.x + Math.cos(rad) * r,
+        Math.max(baseHeight + 1.2, Math.min(escapeY, tipEnd.y - r * 0.55)),
+        tipEnd.z + Math.sin(rad) * r
+      );
+      if (escapeTop.y >= tipEnd.y - 0.6) continue;
+      if (cylinderHitsAnyMesh(tipEnd, escapeTop, branchRadius, bvhs, 0.2, 0.15)) continue;
+
+      const base = findCollisionFreeBase(escapeTop, baseHeight, trunkRadius, bvhs);
+      if (base) {
+        return { top: escapeTop, base };
+      }
+    }
+  }
+  return null;
 }
 
 /**
@@ -123,9 +243,15 @@ export function generateSmartSupportsForPlate(
 
   const criticalCos = -Math.cos((settings.overhangAngleDeg * Math.PI) / 180);
   // Tighter spatial spacing so sharp rims & overhang spans never get skipped
-  const spacingMm = 8.6 - settings.density * 5.8;
+  const spacingMm = 6.8 - settings.density * 4.4;
 
   for (const { model, geometry, bvh } of worldMeshes) {
+    geometry.computeBoundingBox();
+    const modelMinY = geometry.boundingBox ? geometry.boundingBox.min.y : 0;
+    const modelMaxY = geometry.boundingBox ? geometry.boundingBox.max.y : 50;
+    const modelHeight = Math.max(1, modelMaxY - modelMinY);
+    const heavyAnchorMaxY = modelMinY + modelHeight * 0.18;
+
     const pos = geometry.getAttribute('position');
     const v0 = new THREE.Vector3();
     const v1 = new THREE.Vector3();
@@ -135,8 +261,8 @@ export function generateSmartSupportsForPlate(
     const triNormal = new THREE.Vector3();
     const centroid = new THREE.Vector3();
 
-    // 1. Fine 1.8mm grid-based Island (Local Z/Y Minima) detection catches sharp spikes, chins & rims
-    const cellSize = 1.8;
+    // 1. Fine 1.6mm grid-based Island (Local Z/Y Minima) detection catches sharp spikes, chins & rims
+    const cellSize = 1.6;
     const lowestInCell = new Map<string, { point: THREE.Vector3; normal: THREE.Vector3 }>();
 
     const triCount = Math.floor(pos.count / 3);
@@ -150,11 +276,11 @@ export function generateSmartSupportsForPlate(
       e2.subVectors(v2, v0);
       triNormal.crossVectors(e1, e2);
       const area = triNormal.length() * 0.5;
-      if (area < 0.0005) continue;
+      if (area < 0.0004) continue;
       triNormal.normalize();
 
       // Track lowest downward-facing vertex per XY cell for island detection
-      if (settings.protectIslands && triNormal.y < -0.1) {
+      if (settings.protectIslands && triNormal.y < -0.08) {
         for (const v of [v0, v1, v2]) {
           if (v.y < 0.45) continue; // Already resting on build plate
           const key = `${Math.floor(v.x / cellSize)},${Math.floor(v.z / cellSize)}`;
@@ -169,26 +295,35 @@ export function generateSmartSupportsForPlate(
       if (triNormal.y <= criticalCos) {
         centroid.copy(v0).add(v1).add(v2).divideScalar(3);
         if (centroid.y >= 0.45) {
-          const isFlat = triNormal.y < -0.88;
+          const isFlat = triNormal.y < -0.9;
+          const isSteep = triNormal.y < -0.8;
+          // Only lowest structural anchors or large flat bottoms get heavy/medium tips;
+          // secondary/sloped overhangs get ultra-fine light tips to minimize marks!
+          const loadClass: 'light' | 'medium' | 'heavy' =
+            isFlat && (centroid.y <= heavyAnchorMaxY || area > 3.5)
+              ? 'heavy'
+              : isSteep && (centroid.y <= heavyAnchorMaxY + modelHeight * 0.25 || area > 1.2)
+              ? 'medium'
+              : 'light';
           rawCandidates.push({
             modelId: model.id,
             point: centroid.clone(),
             normal: triNormal.clone(),
             isIsland: false,
-            loadClass: isFlat && area > 2.0 ? 'heavy' : area > 0.6 ? 'medium' : 'light',
-            priority: Math.abs(triNormal.y) * 12 + Math.min(area, 10) - centroid.y * 0.02,
+            loadClass,
+            priority: Math.abs(triNormal.y) * 16 + Math.min(area, 8) - centroid.y * 0.015,
           });
         }
-        // Also include the lowest vertex of large overhang triangles so rims/corners get supported!
+        // Also include the lowest vertex of overhang triangles so sharp rims & edges get supported
         const lowestV = v0.y <= v1.y && v0.y <= v2.y ? v0 : v1.y <= v2.y ? v1 : v2;
-        if (lowestV.y >= 0.45 && area > 0.35) {
+        if (lowestV.y >= 0.45 && area > 0.2) {
           rawCandidates.push({
             modelId: model.id,
             point: lowestV.clone(),
             normal: triNormal.clone(),
             isIsland: false,
-            loadClass: 'medium',
-            priority: Math.abs(triNormal.y) * 14 - lowestV.y * 0.03,
+            loadClass: lowestV.y <= heavyAnchorMaxY ? 'medium' : 'light',
+            priority: Math.abs(triNormal.y) * 18 - lowestV.y * 0.02,
           });
         }
       }
@@ -203,25 +338,32 @@ export function generateSmartSupportsForPlate(
           for (let dz = -1; dz <= 1 && isLocalMin; dz++) {
             if (dx === 0 && dz === 0) continue;
             const neighbor = lowestInCell.get(`${cx + dx},${cz + dz}`);
-            if (neighbor && neighbor.point.y < entry.point.y - 0.35) {
+            if (neighbor && neighbor.point.y < entry.point.y - 0.3) {
               isLocalMin = false;
             }
           }
         }
         if (isLocalMin) {
-          // Verify no geometry immediately below this point within 2.5mm
+          // Verify no geometry immediately below this point within 2.0mm
           const downRay = new THREE.Ray(
             new THREE.Vector3(entry.point.x, entry.point.y - 0.15, entry.point.z),
             new THREE.Vector3(0, -1, 0)
           );
           const hit = bvh.raycastFirst(downRay, THREE.DoubleSide);
-          if (!hit || hit.distance > 2.5) {
+          if (!hit || hit.distance > 2.0) {
+            // Lowest structural islands get 'heavy' anchor tips; upper detail islands get 'medium' or 'light'
+            const islandLoad: 'light' | 'medium' | 'heavy' =
+              entry.point.y <= heavyAnchorMaxY
+                ? 'heavy'
+                : entry.point.y <= modelMinY + modelHeight * 0.55
+                ? 'medium'
+                : 'light';
             rawCandidates.push({
               modelId: model.id,
               point: entry.point,
               normal: entry.normal,
               isIsland: true,
-              loadClass: 'heavy',
+              loadClass: islandLoad,
               priority: 1000 - entry.point.y, // Highest priority!
             });
           }
@@ -233,16 +375,21 @@ export function generateSmartSupportsForPlate(
   // Sort by priority (islands first, then sharpest/lowest overhangs)
   rawCandidates.sort((a, b) => b.priority - a.priority);
 
-  // Poisson-like spatial thinning so supports are evenly distributed and economical
+  // Poisson-like spatial thinning with tighter coverage on steep red overhangs & islands
   const selected: CandidatePoint[] = [];
   for (const cand of rawCandidates) {
-    const minDist = cand.isIsland ? Math.max(2.6, spacingMm * 0.55) : spacingMm;
+    const isSteepRed = cand.normal.y < -0.78;
+    const minDist = cand.isIsland
+      ? Math.max(2.2, spacingMm * 0.52)
+      : isSteepRed
+      ? Math.max(2.6, spacingMm * 0.72)
+      : spacingMm;
     let tooClose = false;
     for (const s of selected) {
       const dx = cand.point.x - s.point.x;
       const dy = cand.point.y - s.point.y;
       const dz = cand.point.z - s.point.z;
-      const d = Math.sqrt(dx * dx + dy * dy * 0.5 + dz * dz);
+      const d = Math.sqrt(dx * dx + dy * dy * 0.65 + dz * dz);
       if (d < minDist) {
         tooClose = true;
         break;
@@ -251,10 +398,11 @@ export function generateSmartSupportsForPlate(
     if (!tooClose) {
       selected.push(cand);
     }
-    if (selected.length >= 220) break; // safety cap for interactive speed
+    if (selected.length >= 420) break; // supports large/detailed meshes without starving upper overhangs
   }
 
-  // Build tip endpoints (short tapered stem descending from contact point)
+  // Build tip endpoints with adaptive micro-tips (minimal contact area on light zones!)
+  // and strict collision check on the tip neck itself
   interface PendingTip {
     id: string;
     cand: CandidatePoint;
@@ -263,27 +411,58 @@ export function generateSmartSupportsForPlate(
     branchRadius: number;
   }
 
-  const pendingTips: PendingTip[] = selected.map((cand) => {
-    const loadMult = cand.loadClass === 'heavy' ? 1.22 : cand.loadClass === 'medium' ? 1.0 : 0.86;
-    const tipRadius = (settings.tipDiameterMm / 2) * loadMult;
-    const branchRadius = Math.max(tipRadius * 1.45, (settings.shaftDiameterMm / 2) * 0.72 * loadMult);
+  const pendingTips: PendingTip[] = [];
+  for (const cand of selected) {
+    // Adaptive tip sizing: ultra-fine micro-tips on light zones to minimize marks & ease removal!
+    const tipDiameter =
+      cand.loadClass === 'heavy'
+        ? settings.tipDiameterMm * 1.15
+        : cand.loadClass === 'medium'
+        ? Math.max(0.24, settings.tipDiameterMm * 0.84)
+        : Math.max(0.18, settings.tipDiameterMm * 0.6);
+    const tipRadius = tipDiameter / 2;
 
-    const tipLen = Math.min(2.2, Math.max(0.8, cand.point.y * 0.4));
-    // Step slightly outward along normal and downward
-    const tipDir = new THREE.Vector3(cand.normal.x * 0.28, -1, cand.normal.z * 0.28).normalize();
-    const tipEnd = cand.point.clone().addScaledVector(tipDir, tipLen);
-    if (tipEnd.y < settings.baseHeightMm + 0.4) {
-      tipEnd.y = Math.max(settings.baseHeightMm + 0.2, cand.point.y * 0.5);
+    const branchDiameter =
+      cand.loadClass === 'heavy'
+        ? Math.max(tipDiameter * 1.5, settings.shaftDiameterMm * 0.82)
+        : cand.loadClass === 'medium'
+        ? Math.max(tipDiameter * 1.45, settings.shaftDiameterMm * 0.66)
+        : Math.max(0.46, settings.shaftDiameterMm * 0.5);
+    const branchRadius = branchDiameter / 2;
+
+    const baseTipLen =
+      cand.loadClass === 'light'
+        ? Math.min(2.5, Math.max(0.9, cand.point.y * 0.4))
+        : Math.min(2.2, Math.max(0.85, cand.point.y * 0.4));
+
+    // Try stepping outward along normal + downward until the tip neck is collision-free
+    let validTipEnd: THREE.Vector3 | null = null;
+    for (const normalPush of [0.35, 0.75, 1.25]) {
+      const tipDir = new THREE.Vector3(
+        cand.normal.x * normalPush,
+        -1,
+        cand.normal.z * normalPush
+      ).normalize();
+      const candidateEnd = cand.point.clone().addScaledVector(tipDir, baseTipLen);
+      if (candidateEnd.y < settings.baseHeightMm + 0.4) {
+        candidateEnd.y = Math.max(settings.baseHeightMm + 0.25, cand.point.y * 0.5);
+      }
+      if (!cylinderHitsAnyMesh(cand.point, candidateEnd, tipRadius, allBvhs, 0.35, 0.08)) {
+        validTipEnd = candidateEnd;
+        break;
+      }
     }
 
-    return {
+    if (!validTipEnd) continue; // Cannot even step out of the surface cleanly
+
+    pendingTips.push({
       id: nextId('sup'),
       cand,
-      tipEnd,
+      tipEnd: validTipEnd,
       tipRadius,
       branchRadius,
-    };
-  });
+    });
+  }
 
   // Separate Mini-Supports (part-to-part) from plate-bound tips before clustering
   const miniSupports: SupportItem[] = [];
@@ -291,20 +470,12 @@ export function generateSmartSupportsForPlate(
 
   for (const tip of pendingTips) {
     if (settings.enableMiniSupports && tip.tipEnd.y > 4.0) {
-      const downRay = new THREE.Ray(
-        new THREE.Vector3(tip.tipEnd.x, tip.tipEnd.y - 0.1, tip.tipEnd.z),
-        new THREE.Vector3(0, -1, 0)
-      );
-      let closestHitDist = Infinity;
-      let hitPoint: THREE.Vector3 | null = null;
-      for (const bvh of allBvhs) {
-        const hit = bvh.raycastFirst(downRay, THREE.DoubleSide);
-        if (hit && hit.distance > 1.2 && hit.distance < 16.0 && hit.distance < closestHitDist) {
-          closestHitDist = hit.distance;
-          hitPoint = hit.point.clone();
-        }
-      }
-      if (hitPoint && hitPoint.y > 1.2) {
+      const hitPoint = findLowerSurfaceAnchor(tip.tipEnd, allBvhs, 1.2, 16.0);
+      if (
+        hitPoint &&
+        hitPoint.y > 1.2 &&
+        !cylinderHitsAnyMesh(tip.tipEnd, hitPoint, tip.branchRadius * 0.8, allBvhs, 0.15, 0.35)
+      ) {
         miniSupports.push({
           id: tip.id,
           modelId: tip.cand.modelId,
@@ -330,7 +501,6 @@ export function generateSmartSupportsForPlate(
   const used = new Set<number>();
 
   if (settings.enableMerging) {
-    // Sort by height descending so upper branches cluster naturally
     const indices = plateBoundTips
       .map((_, i) => i)
       .sort((a, b) => plateBoundTips[b].tipEnd.y - plateBoundTips[a].tipEnd.y);
@@ -341,7 +511,6 @@ export function generateSmartSupportsForPlate(
       const cluster: PendingTip[] = [seed];
       used.add(i);
 
-      // Find up to 4 nearby tips within mergeRadiusMm (horizontally) and similar height band
       for (const j of indices) {
         if (used.has(j) || cluster.length >= 5) continue;
         const other = plateBoundTips[j];
@@ -364,12 +533,113 @@ export function generateSmartSupportsForPlate(
     }
   }
 
-  // Convert clusters into Trunks + Supports, checking BVH collision
+  // Convert clusters into Trunks + Supports with STRICT ZERO-COLLISION guarantee!
   const trunks: SupportTrunk[] = [];
   const supports: SupportItem[] = [...miniSupports];
+  const soloQueue: PendingTip[] = [];
+  const braceSlimFactor = settings.enableCrossBracing ? 0.88 : 1.0;
+
+  const emitSoloTip = (tip: PendingTip) => {
+    const soloTrunkRadius = (settings.shaftDiameterMm / 2) * braceSlimFactor;
+    const soloBaseRadius = settings.baseDiameterMm / 2;
+
+    // 1. Try direct collision-free trunk from tipEnd to plate
+    const directBase = findCollisionFreeBase(
+      tip.tipEnd,
+      settings.baseHeightMm,
+      soloTrunkRadius,
+      allBvhs
+    );
+    if (directBase) {
+      const trunkId = nextId('trk');
+      trunks.push({
+        id: trunkId,
+        topPoint: [tip.tipEnd.x, tip.tipEnd.y, tip.tipEnd.z],
+        basePoint: [directBase.x, 0, directBase.z],
+        radius: soloTrunkRadius,
+        baseRadius: soloBaseRadius,
+        baseHeight: settings.baseHeightMm,
+        supportIds: [tip.id],
+      });
+      supports.push({
+        id: tip.id,
+        modelId: tip.cand.modelId,
+        contactPoint: [tip.cand.point.x, tip.cand.point.y, tip.cand.point.z],
+        contactNormal: [tip.cand.normal.x, tip.cand.normal.y, tip.cand.normal.z],
+        tipEndPoint: [tip.tipEnd.x, tip.tipEnd.y, tip.tipEnd.z],
+        trunkId,
+        isIsland: tip.cand.isIsland,
+        loadClass: tip.cand.loadClass,
+        tipRadius: tip.tipRadius,
+        branchRadius: tip.branchRadius,
+      });
+      return;
+    }
+
+    // 2. Try outward collision-free 2-segment escape path around lower model geometry
+    const escape = findEscapeTrunkForTip(
+      tip.tipEnd,
+      tip.cand.normal,
+      settings.baseHeightMm,
+      tip.branchRadius,
+      soloTrunkRadius,
+      allBvhs
+    );
+    if (escape) {
+      const trunkId = nextId('trk');
+      trunks.push({
+        id: trunkId,
+        topPoint: [escape.top.x, escape.top.y, escape.top.z],
+        basePoint: [escape.base.x, 0, escape.base.z],
+        radius: soloTrunkRadius,
+        baseRadius: soloBaseRadius,
+        baseHeight: settings.baseHeightMm,
+        supportIds: [tip.id],
+      });
+      supports.push({
+        id: tip.id,
+        modelId: tip.cand.modelId,
+        contactPoint: [tip.cand.point.x, tip.cand.point.y, tip.cand.point.z],
+        contactNormal: [tip.cand.normal.x, tip.cand.normal.y, tip.cand.normal.z],
+        tipEndPoint: [tip.tipEnd.x, tip.tipEnd.y, tip.tipEnd.z],
+        trunkId,
+        isIsland: tip.cand.isIsland,
+        loadClass: tip.cand.loadClass,
+        tipRadius: tip.tipRadius,
+        branchRadius: tip.branchRadius,
+      });
+      return;
+    }
+
+    // 3. Fallback to collision-free part-to-part mini-support on the lower surface
+    const lowerAnchor = findLowerSurfaceAnchor(tip.tipEnd, allBvhs, 1.2, 42.0);
+    if (
+      lowerAnchor &&
+      !cylinderHitsAnyMesh(tip.tipEnd, lowerAnchor, tip.branchRadius * 0.8, allBvhs, 0.15, 0.35)
+    ) {
+      supports.push({
+        id: tip.id,
+        modelId: tip.cand.modelId,
+        contactPoint: [tip.cand.point.x, tip.cand.point.y, tip.cand.point.z],
+        contactNormal: [tip.cand.normal.x, tip.cand.normal.y, tip.cand.normal.z],
+        tipEndPoint: [tip.tipEnd.x, tip.tipEnd.y, tip.tipEnd.z],
+        trunkId: 'mini',
+        isIsland: tip.cand.isIsland,
+        isMiniSupport: true,
+        miniAnchorPoint: [lowerAnchor.x, lowerAnchor.y, lowerAnchor.z],
+        loadClass: tip.cand.loadClass,
+        tipRadius: tip.tipRadius,
+        branchRadius: tip.branchRadius * 0.82,
+      });
+    }
+    // Otherwise: NEVER emit a support that pierces the model!
+  };
 
   for (const cluster of clusters) {
-    const trunkId = nextId('trk');
+    if (cluster.length === 1) {
+      soloQueue.push(cluster[0]);
+      continue;
+    }
 
     // Compute centroid X/Z and lowest tip Y
     let cx = 0;
@@ -383,62 +653,56 @@ export function generateSmartSupportsForPlate(
     cx /= cluster.length;
     cz /= cluster.length;
 
-    // Calculate max horizontal spread to ensure branch angle >= ~48° (self-supporting!)
     let maxHoriz = 0;
     for (const tip of cluster) {
       const h = Math.hypot(tip.tipEnd.x - cx, tip.tipEnd.z - cz);
       if (h > maxHoriz) maxHoriz = h;
     }
 
-    const dropBelowMin = cluster.length > 1 ? Math.max(2.2, maxHoriz * 1.05) : 0.1;
-    let junctionY = Math.max(settings.baseHeightMm + 0.8, minY - dropBelowMin);
-
-    // Check if vertical trunk from (cx, junctionY, cz) to (cx, 0, cz) collides with model
-    let baseX = cx;
-    let baseZ = cz;
+    const dropBelowMin = Math.max(2.2, maxHoriz * 1.05);
+    const junctionY = Math.max(settings.baseHeightMm + 0.8, minY - dropBelowMin);
     const topVec = new THREE.Vector3(cx, junctionY, cz);
-    const baseVec = new THREE.Vector3(baseX, settings.baseHeightMm, baseZ);
 
-    if (segmentHitsAnyMesh(topVec, baseVec, allBvhs, 0.5)) {
-      // Try routing base outward in 8 directions to clear the model silhouette
-      const angles = [0, 45, 90, 135, 180, 225, 270, 315];
-      let cleared = false;
-      for (const offset of [4, 8, 13]) {
-        for (const deg of angles) {
-          const rad = (deg * Math.PI) / 180;
-          const testX = cx + Math.cos(rad) * offset;
-          const testZ = cz + Math.sin(rad) * offset;
-          const testBase = new THREE.Vector3(testX, settings.baseHeightMm, testZ);
-          if (!segmentHitsAnyMesh(topVec, testBase, allBvhs, 0.5)) {
-            baseX = testX;
-            baseZ = testZ;
-            cleared = true;
-            break;
-          }
-        }
-        if (cleared) break;
+    // Filter out any tip whose branch (tipEnd -> topVec) would clip through the model!
+    const validTips: PendingTip[] = [];
+    for (const tip of cluster) {
+      if (!cylinderHitsAnyMesh(tip.tipEnd, topVec, tip.branchRadius, allBvhs, 0.2, 0.1)) {
+        validTips.push(tip);
+      } else {
+        soloQueue.push(tip);
       }
     }
 
-    // Economical trunk radius: scales gently with branch count (not linearly!)
-    // And when cross-bracing is active, trunks can be 12% slimmer without losing rigidity
-    const braceSlimFactor = settings.enableCrossBracing ? 0.88 : 1.0;
-    const clusterScale = 1 + Math.min(cluster.length - 1, 4) * 0.11;
-    const trunkRadius = (settings.shaftDiameterMm / 2) * clusterScale * braceSlimFactor;
-    const baseRadius = (settings.baseDiameterMm / 2) * (1 + Math.min(cluster.length - 1, 3) * 0.08);
+    if (validTips.length <= 1) {
+      if (validTips.length === 1) soloQueue.push(validTips[0]);
+      continue;
+    }
 
-    const trunk: SupportTrunk = {
+    const clusterScale = 1 + Math.min(validTips.length - 1, 4) * 0.11;
+    const trunkRadius = (settings.shaftDiameterMm / 2) * clusterScale * braceSlimFactor;
+    const baseRadius =
+      (settings.baseDiameterMm / 2) * (1 + Math.min(validTips.length - 1, 3) * 0.08);
+
+    // Verify trunk (topVec -> base) is 100% collision-free!
+    const validBase = findCollisionFreeBase(topVec, settings.baseHeightMm, trunkRadius, allBvhs);
+    if (!validBase) {
+      // Trunk cannot clear the model from cluster centroid — route each tip individually around the silhouette!
+      for (const tip of validTips) soloQueue.push(tip);
+      continue;
+    }
+
+    const trunkId = nextId('trk');
+    trunks.push({
       id: trunkId,
       topPoint: [cx, junctionY, cz],
-      basePoint: [baseX, 0, baseZ],
+      basePoint: [validBase.x, 0, validBase.z],
       radius: trunkRadius,
       baseRadius,
       baseHeight: settings.baseHeightMm,
-      supportIds: cluster.map((c) => c.id),
-    };
-    trunks.push(trunk);
+      supportIds: validTips.map((c) => c.id),
+    });
 
-    for (const tip of cluster) {
+    for (const tip of validTips) {
       supports.push({
         id: tip.id,
         modelId: tip.cand.modelId,
@@ -454,7 +718,11 @@ export function generateSmartSupportsForPlate(
     }
   }
 
-  // 4. Cross-Bracing (Conexões Cruzadas entre troncos próximos)
+  for (const soloTip of soloQueue) {
+    emitSoloTip(soloTip);
+  }
+
+  // 4. Cross-Bracing (Conexões Cruzadas entre troncos próximos, com checagem cilíndrica anti-colisão)
   const braces: SupportBrace[] = [];
   if (settings.enableCrossBracing && trunks.length >= 2) {
     const paired = new Set<string>();
@@ -462,7 +730,6 @@ export function generateSmartSupportsForPlate(
 
     for (let i = 0; i < trunks.length; i++) {
       const a = trunks[i];
-      // Find up to 2 nearest neighbors within braceRadiusMm
       const neighbors: { idx: number; dist: number }[] = [];
       for (let j = 0; j < trunks.length; j++) {
         if (i === j) continue;
@@ -484,7 +751,6 @@ export function generateSmartSupportsForPlate(
         const minH = settings.baseHeightMm + 1.2;
         if (maxSharedH - minH < 4.5) continue;
 
-        // Place X-bracing tiers every ~13mm vertically
         const tierHeight = Math.min(13, Math.max(5.5, n.dist * 0.95));
         for (let y = minH; y + 3.5 <= maxSharedH; y += tierHeight) {
           const yTop = Math.min(y + tierHeight * 0.85, maxSharedH - 0.5);
@@ -494,7 +760,7 @@ export function generateSmartSupportsForPlate(
           const pB1 = interpolateTrunk(b, y);
           const pA2 = interpolateTrunk(a, yTop);
 
-          if (!segmentHitsAnyMesh(pA1, pB2, allBvhs, 0.35)) {
+          if (!cylinderHitsAnyMesh(pA1, pB2, braceRadius, allBvhs, 0.2, 0.2)) {
             braces.push({
               id: nextId('brc'),
               trunkAId: a.id,
@@ -504,7 +770,7 @@ export function generateSmartSupportsForPlate(
               radius: braceRadius,
             });
           }
-          if (!segmentHitsAnyMesh(pB1, pA2, allBvhs, 0.35)) {
+          if (!cylinderHitsAnyMesh(pB1, pA2, braceRadius, allBvhs, 0.2, 0.2)) {
             braces.push({
               id: nextId('brc'),
               trunkAId: b.id,

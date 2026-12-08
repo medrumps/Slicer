@@ -347,11 +347,20 @@ export function buildPlateStageGroup(
       pickableSupports.push(m);
     }
 
-    const contactBall = new THREE.Mesh(new THREE.SphereGeometry(s.tipRadius * 1.15, 7, 6), tipMat);
+    const contactBall = new THREE.Mesh(new THREE.SphereGeometry(s.tipRadius, 7, 6), tipMat);
     contactBall.position.set(...s.contactPoint);
     contactBall.userData = { kind: 'support', supportId: s.id, trunkId: s.trunkId };
     group.add(contactBall);
     pickableSupports.push(contactBall);
+
+    const neckBall = new THREE.Mesh(
+      new THREE.SphereGeometry(s.branchRadius * 1.02, 7, 6),
+      isSel ? trunkMatSelected : s.isMiniSupport ? miniMat : trunkMatNormal
+    );
+    neckBall.position.set(...s.tipEndPoint);
+    neckBall.userData = { kind: 'support', supportId: s.id, trunkId: s.trunkId };
+    group.add(neckBall);
+    pickableSupports.push(neckBall);
 
     if (s.isMiniSupport && s.miniAnchorPoint) {
       const miniGeo = createStrutGeometry(
