@@ -177,7 +177,7 @@ export const createSupportSlice: StateCreator<
       const newTrunks = [...plate.trunks];
       const added: Vec3[] = [];
       for (const pt of points) {
-        if (added.some((a) => Math.hypot(a[0] - pt[0], a[1] - pt[1], a[2] - pt[2]) < 3.0)) {
+        if (added.some((a) => Math.hypot(a[0] - pt[0], a[1] - pt[1], a[2] - pt[2]) < 1.8)) {
           continue;
         }
         added.push(pt);

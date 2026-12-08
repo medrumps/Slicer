@@ -548,18 +548,20 @@ export const SlicePreviewModal: React.FC<Props> = ({ open, onClose }) => {
                         para inspecionar:
                       </p>
                       <button
-                        onClick={jumpToNextIsland}
-                        className="w-full py-1.5 px-2.5 rounded-md bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 text-xs font-medium cursor-pointer"
+                        onClick={handleSupportIslandsOneClick}
+                        className="w-full py-2 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm shadow-emerald-500/20 cursor-pointer transition"
+                        title="Adiciona suportes 3D anti-colisão em TODAS as ilhas de TODAS as camadas de uma vez e re-fatia automaticamente"
                       >
-                        Ir para Próxima Ilha
+                        <Sparkles className="w-3.5 h-3.5" />
+                        Suportar Todas ({result.islandClusters3D.length} ilhas /{' '}
+                        {result.islandLayerIndices.length} cam.)
                       </button>
-                      <div className="grid grid-cols-2 gap-1.5 pt-1">
+                      <div className="grid grid-cols-2 gap-1.5">
                         <button
-                          onClick={handleSupportIslandsOneClick}
-                          className="py-1.5 px-2 rounded-md bg-emerald-600/80 hover:bg-emerald-500 text-white text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer"
-                          title="Adiciona suportes 3D automaticamente nas ilhas detectadas e re-fatia"
+                          onClick={jumpToNextIsland}
+                          className="py-1.5 px-2 rounded-md bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 text-[11px] font-medium cursor-pointer"
                         >
-                          <Sparkles className="w-3 h-3" /> Suportar
+                          Próxima Ilha
                         </button>
                         <button
                           onClick={handleCleanIslandPixels}

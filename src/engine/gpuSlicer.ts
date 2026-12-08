@@ -423,14 +423,71 @@ export async function slicePlateForPreview(
       if (islandPixels >= 4) {
         islandLayerIndices.push(i);
         totalIslandPixels += islandPixels;
-        const cx = islandSumX / islandPixels;
-        const cy = islandSumY / islandPixels;
-        const worldX = (cx / width - 0.5) * printer.widthMm;
-        const worldZ = (0.5 - cy / height) * printer.depthMm;
-        islandClusters3D.push({
-          layerIndex: i,
-          worldPoint: [worldX, zHeightMm, worldZ],
-        });
+
+        // Connected-components BFS on island pixels (mask === 128) so each separate island gets its own exact 3D centroid!
+        const visitedIsl = new Uint8Array(width * height);
+        const qIsl = new Int32Array(Math.min(width * height, Math.max(64, islandPixels * 2)));
+        let foundClusters = 0;
+
+        for (let y = 0; y < height; y++) {
+          const rowOff = y * width;
+          for (let x = 0; x < width; x++) {
+            const startIdx = rowOff + x;
+            if (mask[startIdx] !== 128 || visitedIsl[startIdx]) continue;
+            visitedIsl[startIdx] = 1;
+            let head = 0;
+            let tail = 0;
+            qIsl[tail++] = startIdx;
+            let sumX = 0;
+            let sumY = 0;
+            let count = 0;
+
+            while (head < tail) {
+              const cur = qIsl[head++];
+              const cx0 = cur % width;
+              const cy0 = (cur - cx0) / width;
+              sumX += cx0;
+              sumY += cy0;
+              count++;
+
+              const neighbors = [
+                cx0 > 0 ? cur - 1 : -1,
+                cx0 < width - 1 ? cur + 1 : -1,
+                cy0 > 0 ? cur - width : -1,
+                cy0 < height - 1 ? cur + width : -1,
+              ];
+              for (const nIdx of neighbors) {
+                if (nIdx >= 0 && mask[nIdx] === 128 && !visitedIsl[nIdx]) {
+                  visitedIsl[nIdx] = 1;
+                  if (tail < qIsl.length) qIsl[tail++] = nIdx;
+                }
+              }
+            }
+
+            if (count >= 3) {
+              const cx = sumX / count;
+              const cy = sumY / count;
+              const worldX = (cx / width - 0.5) * printer.widthMm;
+              const worldZ = (0.5 - cy / height) * printer.depthMm;
+              islandClusters3D.push({
+                layerIndex: i,
+                worldPoint: [worldX, zHeightMm, worldZ],
+              });
+              foundClusters++;
+            }
+          }
+        }
+
+        if (foundClusters === 0) {
+          const cx = islandSumX / islandPixels;
+          const cy = islandSumY / islandPixels;
+          const worldX = (cx / width - 0.5) * printer.widthMm;
+          const worldZ = (0.5 - cy / height) * printer.depthMm;
+          islandClusters3D.push({
+            layerIndex: i,
+            worldPoint: [worldX, zHeightMm, worldZ],
+          });
+        }
       }
 
       let suctionPixels = 0;
