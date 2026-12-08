@@ -1,9 +1,14 @@
 import { StateCreator } from 'zustand';
 import {
+  BUILTIN_RESIN_PRESETS,
   DEFAULT_PRINT_SETTINGS,
   DEFAULT_SUPPORT_SETTINGS,
   Plate,
   PRINTER_PRESETS,
+  PrinterProfile,
+  ResinProfile,
+  saveCustomPrinters,
+  saveCustomResins,
   SUPPORT_PRESETS,
 } from '../../types/slicer';
 import { exportProjectToFile, importProjectFromFile } from '../../engine/projectIO';
@@ -28,6 +33,11 @@ export const createPlateSlice: StateCreator<
     | 'loadProject'
     | 'loadFallenAngelChallenge'
     | 'setPrinter'
+    | 'addCustomPrinter'
+    | 'deleteCustomPrinter'
+    | 'selectResinProfile'
+    | 'saveCurrentAsResinProfile'
+    | 'deleteCustomResin'
     | 'updatePrintSettings'
     | 'updateSupportSettings'
     | 'applySupportPreset'
@@ -184,12 +194,95 @@ export const createPlateSlice: StateCreator<
     }
   },
 
-  setPrinter: (printerId) => {
-    const found = PRINTER_PRESETS.find((p) => p.id === printerId);
-    if (found) {
-      set({ printer: found, statusMessage: `Impressora alterada para ${found.name}` });
-    }
-  },
+  setPrinter: (printerId) =>
+    set((s) => {
+      const found =
+        PRINTER_PRESETS.find((p) => p.id === printerId) ??
+        s.customPrinters.find((p) => p.id === printerId);
+      if (!found) return s;
+      return {
+        printer: found,
+        statusMessage: `Impressora alterada para ${found.name} (${found.widthMm}×${found.depthMm}×${found.heightMm}mm)`,
+      };
+    }),
+
+  addCustomPrinter: (input) =>
+    set((s) => {
+      const pixelSizeMm = Number((input.widthMm / Math.max(1, input.resX)).toFixed(3));
+      const newPrinter: PrinterProfile = {
+        ...input,
+        id: uid('prn_custom'),
+        brand: input.brand?.trim() || 'Customizada',
+        name: input.name.trim() || 'Minha Impressora',
+        pixelSizeMm,
+        isCustom: true,
+      };
+      const nextCustom = [...s.customPrinters, newPrinter];
+      saveCustomPrinters(nextCustom);
+      return {
+        customPrinters: nextCustom,
+        printer: newPrinter,
+        statusMessage: `Impressora "${newPrinter.name}" salva e selecionada!`,
+      };
+    }),
+
+  deleteCustomPrinter: (printerId) =>
+    set((s) => {
+      const nextCustom = s.customPrinters.filter((p) => p.id !== printerId);
+      saveCustomPrinters(nextCustom);
+      const nextPrinter = s.printer.id === printerId ? PRINTER_PRESETS[0] : s.printer;
+      return {
+        customPrinters: nextCustom,
+        printer: nextPrinter,
+        statusMessage: 'Impressora customizada removida',
+      };
+    }),
+
+  selectResinProfile: (resinId) =>
+    set((s) => {
+      const found =
+        BUILTIN_RESIN_PRESETS.find((r) => r.id === resinId) ??
+        s.customResins.find((r) => r.id === resinId);
+      if (!found) return s;
+      return {
+        activeResinId: found.id,
+        printSettings: { ...found.settings },
+        statusMessage: `Resina "${found.name}" aplicada (${found.settings.layerHeightMm}mm • ${found.settings.normalExposureSec}s)`,
+      };
+    }),
+
+  saveCurrentAsResinProfile: (name, description) =>
+    set((s) => {
+      const cleanName = name.trim() || `Minha Resina ${s.customResins.length + 1}`;
+      const profile: ResinProfile = {
+        id: uid('res_custom'),
+        name: cleanName,
+        description: description?.trim() || 'Perfil calibrado pelo usuário',
+        colorHex: '#f59e0b',
+        isCustom: true,
+        settings: { ...s.printSettings },
+      };
+      const nextCustom = [...s.customResins, profile];
+      saveCustomResins(nextCustom);
+      return {
+        customResins: nextCustom,
+        activeResinId: profile.id,
+        statusMessage: `Perfil de resina "${cleanName}" salvo neste navegador!`,
+      };
+    }),
+
+  deleteCustomResin: (resinId) =>
+    set((s) => {
+      const nextCustom = s.customResins.filter((r) => r.id !== resinId);
+      saveCustomResins(nextCustom);
+      const nextActive =
+        s.activeResinId === resinId ? BUILTIN_RESIN_PRESETS[0].id : s.activeResinId;
+      return {
+        customResins: nextCustom,
+        activeResinId: nextActive,
+        statusMessage: 'Perfil de resina customizado removido',
+      };
+    }),
 
   updatePrintSettings: (patch) =>
     set((s) => ({ printSettings: { ...s.printSettings, ...patch } })),

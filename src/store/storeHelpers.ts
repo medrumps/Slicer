@@ -6,6 +6,7 @@ import {
   Plate,
   PrinterProfile,
   PrintSettings,
+  ResinProfile,
   SupportSettings,
   SupportStyle,
   Vec3,
@@ -242,6 +243,9 @@ export function createInitialPlates(): { plates: Plate[]; activePlateId: string 
 
 export interface SlicerState {
   printer: PrinterProfile;
+  customPrinters: PrinterProfile[];
+  activeResinId: string;
+  customResins: ResinProfile[];
   printSettings: PrintSettings;
   supportSettings: SupportSettings;
   plates: Plate[];
@@ -281,6 +285,11 @@ export interface SlicerState {
   loadProject: (file: File) => Promise<void>;
   loadFallenAngelChallenge: () => Promise<void>;
   setPrinter: (printerId: string) => void;
+  addCustomPrinter: (printer: Omit<PrinterProfile, 'id' | 'isCustom' | 'pixelSizeMm'>) => void;
+  deleteCustomPrinter: (printerId: string) => void;
+  selectResinProfile: (resinId: string) => void;
+  saveCurrentAsResinProfile: (name: string, description?: string) => void;
+  deleteCustomResin: (resinId: string) => void;
   updatePrintSettings: (patch: Partial<PrintSettings>) => void;
   updateSupportSettings: (patch: Partial<SupportSettings>) => void;
   applySupportPreset: (style: SupportStyle) => void;

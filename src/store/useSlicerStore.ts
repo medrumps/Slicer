@@ -1,7 +1,10 @@
 import { create } from 'zustand';
 import {
+  BUILTIN_RESIN_PRESETS,
   DEFAULT_PRINT_SETTINGS,
   DEFAULT_SUPPORT_SETTINGS,
+  loadCustomPrinters,
+  loadCustomResins,
   PRINTER_PRESETS,
 } from '../types/slicer';
 import { createInitialPlates, SlicerState } from './storeHelpers';
@@ -16,6 +19,9 @@ const initialModelId = initial.plates[0].models[0]?.id ?? null;
 export const useSlicerStore = create<SlicerState>((...a) => ({
   // Initial State
   printer: PRINTER_PRESETS[0], // Creality LD-002H
+  customPrinters: loadCustomPrinters(),
+  activeResinId: BUILTIN_RESIN_PRESETS[0].id,
+  customResins: loadCustomResins(),
   printSettings: { ...DEFAULT_PRINT_SETTINGS },
   supportSettings: { ...DEFAULT_SUPPORT_SETTINGS },
   plates: initial.plates,

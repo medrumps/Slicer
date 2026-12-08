@@ -1,5 +1,17 @@
+import { BUILTIN_PRINTER_PRESETS } from './presets';
+export type { ResinProfile } from './presets';
+export {
+  BUILTIN_PRINTER_PRESETS,
+  BUILTIN_RESIN_PRESETS,
+  loadCustomPrinters,
+  saveCustomPrinters,
+  loadCustomResins,
+  saveCustomResins,
+} from './presets';
+
 export interface PrinterProfile {
   id: string;
+  brand?: string;
   name: string;
   widthMm: number;   // X
   depthMm: number;   // Y (Z in Three.js)
@@ -8,54 +20,10 @@ export interface PrinterProfile {
   resY: number;
   pixelSizeMm: number;
   outputFormat: string;
+  isCustom?: boolean;
 }
 
-export const PRINTER_PRESETS: PrinterProfile[] = [
-  {
-    id: 'creality-ld002h',
-    name: 'Creality LD-002H',
-    widthMm: 130,
-    depthMm: 82,
-    heightMm: 160,
-    resX: 2560,
-    resY: 1620,
-    pixelSizeMm: 0.051,
-    outputFormat: '.ctb',
-  },
-  {
-    id: 'elegoo-mars-4',
-    name: 'Elegoo Mars 4',
-    widthMm: 153.36,
-    depthMm: 77.76,
-    heightMm: 175,
-    resX: 8520,
-    resY: 4320,
-    pixelSizeMm: 0.018,
-    outputFormat: '.goo',
-  },
-  {
-    id: 'elegoo-saturn-3',
-    name: 'Elegoo Saturn 3',
-    widthMm: 218.88,
-    depthMm: 122.88,
-    heightMm: 250,
-    resX: 11520,
-    resY: 5120,
-    pixelSizeMm: 0.019,
-    outputFormat: '.ctb / .goo',
-  },
-  {
-    id: 'anycubic-mono-2',
-    name: 'Anycubic Photon Mono 2',
-    widthMm: 143,
-    depthMm: 89,
-    heightMm: 165,
-    resX: 4096,
-    resY: 2560,
-    pixelSizeMm: 0.035,
-    outputFormat: '.pm3n',
-  },
-];
+export const PRINTER_PRESETS: PrinterProfile[] = BUILTIN_PRINTER_PRESETS;
 
 export interface PrintSettings {
   layerHeightMm: number;
