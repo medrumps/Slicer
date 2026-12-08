@@ -370,6 +370,255 @@ function getCachedInnerCavity(
   return built;
 }
 
+const yieldFrame = () => new Promise<void>((r) => setTimeout(r, 12));
+
+/**
+ * Async version of `buildInnerCavityGeometry` that yields between major stages
+ * so the browser renders smooth animated progress bars without freezing the UI.
+ */
+async function buildInnerCavityGeometryAsync(
+  outerGeometry: THREE.BufferGeometry,
+  wallThicknessMm: number,
+  quality: 'fast' | 'medium' | 'high',
+  onProgress?: (pct: number, stage: string) => void
+): Promise<THREE.BufferGeometry | null> {
+  outerGeometry.computeBoundingBox();
+  const bb = outerGeometry.boundingBox!;
+  const size = new THREE.Vector3();
+  bb.getSize(size);
+  const maxDim = Math.max(size.x, size.y, size.z);
+  if (maxDim <= wallThicknessMm * 2.1) return null;
+
+  const targetRes = quality === 'high' ? 68 : quality === 'medium' ? 50 : 36;
+  const step = maxDim / targetRes;
+
+  const nx = Math.max(8, Math.ceil(size.x / step) + 3);
+  const ny = Math.max(8, Math.ceil(size.y / step) + 3);
+  const nz = Math.max(8, Math.ceil(size.z / step) + 3);
+
+  const origin = new THREE.Vector3(bb.min.x - step, bb.min.y - step, bb.min.z - step);
+
+  onProgress?.(10, 'Indexando malha 3D (BVH)...');
+  await yieldFrame();
+  const bvh = new MeshBVH(outerGeometry);
+
+  const field = new Float32Array(nx * ny * nz).fill(wallThicknessMm);
+  const votes = new Uint8Array(nx * ny * nz);
+  const idx = (x: number, y: number, z: number) => x + nx * (y + ny * z);
+
+  const collectCleanHits = (ray: THREE.Ray, axis: 'x' | 'y' | 'z'): number[] => {
+    const hits = bvh.raycast(ray, THREE.DoubleSide);
+    if (hits.length < 2) return [];
+    const vals = hits.map((h) => h.point[axis]).sort((a, b) => a - b);
+    const clean: number[] = [];
+    for (const v of vals) {
+      if (clean.length === 0 || v - clean[clean.length - 1] > 1e-4) {
+        clean.push(v);
+      }
+    }
+    if (clean.length % 2 !== 0) return [];
+    return clean;
+  };
+
+  const ray = new THREE.Ray();
+
+  onProgress?.(24, 'Mapeando interior da peça (Eixo Y)...');
+  await yieldFrame();
+  ray.direction.set(0, 1, 0);
+  for (let z = 1; z < nz - 1; z++) {
+    const wz = origin.z + z * step + 1.37e-5;
+    for (let x = 1; x < nx - 1; x++) {
+      const wx = origin.x + x * step + 2.11e-5;
+      ray.origin.set(wx, origin.y - 2, wz);
+      const cleanYs = collectCleanHits(ray, 'y');
+      if (cleanYs.length < 2) continue;
+      let hitIdx = 0;
+      for (let y = 1; y < ny - 1; y++) {
+        const wy = origin.y + y * step;
+        while (hitIdx < cleanYs.length && cleanYs[hitIdx] < wy) hitIdx++;
+        if (hitIdx % 2 === 1) votes[idx(x, y, z)]++;
+      }
+    }
+  }
+
+  onProgress?.(40, 'Mapeando interior da peça (Eixo X)...');
+  await yieldFrame();
+  ray.direction.set(1, 0, 0);
+  for (let z = 1; z < nz - 1; z++) {
+    const wz = origin.z + z * step - 1.73e-5;
+    for (let y = 1; y < ny - 1; y++) {
+      const wy = origin.y + y * step + 1.91e-5;
+      ray.origin.set(origin.x - 2, wy, wz);
+      const cleanXs = collectCleanHits(ray, 'x');
+      if (cleanXs.length < 2) continue;
+      let hitIdx = 0;
+      for (let x = 1; x < nx - 1; x++) {
+        const wx = origin.x + x * step;
+        while (hitIdx < cleanXs.length && cleanXs[hitIdx] < wx) hitIdx++;
+        if (hitIdx % 2 === 1) votes[idx(x, y, z)]++;
+      }
+    }
+  }
+
+  onProgress?.(55, 'Mapeando interior da peça (Eixo Z)...');
+  await yieldFrame();
+  ray.direction.set(0, 0, 1);
+  for (let y = 1; y < ny - 1; y++) {
+    const wy = origin.y + y * step - 1.57e-5;
+    for (let x = 1; x < nx - 1; x++) {
+      const wx = origin.x + x * step - 2.29e-5;
+      ray.origin.set(wx, wy, origin.z - 2);
+      const cleanZs = collectCleanHits(ray, 'z');
+      if (cleanZs.length < 2) continue;
+      let hitIdx = 0;
+      for (let z = 1; z < nz - 1; z++) {
+        const wz = origin.z + z * step;
+        while (hitIdx < cleanZs.length && cleanZs[hitIdx] < wz) hitIdx++;
+        if (hitIdx % 2 === 1) votes[idx(x, y, z)]++;
+      }
+    }
+  }
+
+  onProgress?.(68, 'Calculando espessura de parede (SDF)...');
+  await yieldFrame();
+  const pt = new THREE.Vector3();
+  const hitTarget = { point: new THREE.Vector3(), distance: 0, faceIndex: 0 };
+  let hasDeepInterior = false;
+
+  for (let z = 1; z < nz - 1; z++) {
+    const wz = origin.z + z * step;
+    for (let y = 1; y < ny - 1; y++) {
+      const wy = origin.y + y * step;
+      for (let x = 1; x < nx - 1; x++) {
+        if (votes[idx(x, y, z)] < 2) continue;
+        const wx = origin.x + x * step;
+        pt.set(wx, wy, wz);
+        const closest = bvh.closestPointToPoint(pt, hitTarget);
+        const dist = closest ? closest.distance : 0;
+        const phi = wallThicknessMm - dist;
+        field[idx(x, y, z)] = phi;
+        if (phi < 0) hasDeepInterior = true;
+      }
+    }
+    if (z % 12 === 0) {
+      const sdfPct = 68 + Math.round((z / (nz - 1)) * 18);
+      onProgress?.(sdfPct, 'Calculando espessura de parede (SDF)...');
+      await yieldFrame();
+    }
+  }
+
+  if (!hasDeepInterior) return null;
+
+  onProgress?.(88, 'Gerando cavidade interna (Surface Nets)...');
+  await yieldFrame();
+  return extractSurfaceNets(field, nx, ny, nz, origin, step);
+}
+
+/**
+ * Async version of `hollowAndDrillGeometry` with smooth live progress updates.
+ */
+export async function hollowAndDrillGeometryAsync(
+  originalGeo: THREE.BufferGeometry,
+  wallThicknessMm: number,
+  quality: 'fast' | 'medium' | 'high',
+  drainHoles: DrainHole[],
+  onProgress?: (pct: number, stage: string) => void
+): Promise<{
+  geometry: THREE.BufferGeometry;
+  volumeMm3: number;
+  cavityVolumeMm3: number;
+  hollowed: boolean;
+}> {
+  onProgress?.(5, 'Preparando geometria original...');
+  await yieldFrame();
+  const cleanOuter = sanitizeForCSG(originalGeo);
+  const outerVol = computeMeshVolumeMm3(cleanOuter);
+
+  const key = `${wallThicknessMm.toFixed(2)}_${quality}`;
+  let geoMap = cavityCache.get(originalGeo);
+  if (!geoMap) {
+    geoMap = new Map();
+    cavityCache.set(originalGeo, geoMap);
+  }
+
+  let cavity: THREE.BufferGeometry | null;
+  if (geoMap.has(key)) {
+    onProgress?.(85, 'Reaproveitando cavidade em cache...');
+    await yieldFrame();
+    const cached = geoMap.get(key);
+    cavity = cached ? cached.clone() : null;
+  } else {
+    cavity = await buildInnerCavityGeometryAsync(
+      cleanOuter.clone(),
+      wallThicknessMm,
+      quality,
+      onProgress
+    );
+    geoMap.set(key, cavity ? cavity.clone() : null);
+  }
+
+  if (!cavity) {
+    return { geometry: cleanOuter, volumeMm3: outerVol, cavityVolumeMm3: 0, hollowed: false };
+  }
+
+  const cavityVol = computeMeshVolumeMm3(cavity);
+  const invertedCavity = sanitizeForCSG(flipGeometryWinding(cavity));
+  const hollowShell = mergeGeometries([sanitizeForCSG(cleanOuter), invertedCavity], false);
+  if (!hollowShell) {
+    return { geometry: cleanOuter, volumeMm3: outerVol, cavityVolumeMm3: 0, hollowed: false };
+  }
+
+  const baseHollowVol = Math.max(outerVol * 0.05, outerVol - cavityVol);
+  if (drainHoles.length === 0) {
+    onProgress?.(100, 'Peça vazada com sucesso!');
+    return {
+      geometry: hollowShell,
+      volumeMm3: baseHollowVol,
+      cavityVolumeMm3: cavityVol,
+      hollowed: true,
+    };
+  }
+
+  onProgress?.(94, `Aplicando ${drainHoles.length} furo(s) de drenagem...`);
+  await yieldFrame();
+  try {
+    const evaluator = new Evaluator();
+    evaluator.useGroups = false;
+    evaluator.attributes = ['position', 'normal'];
+
+    const shellBrush = new Brush(sanitizeForCSG(hollowShell));
+    shellBrush.updateMatrixWorld();
+
+    const holeGeos = drainHoles.map((h) => buildDrainHoleCylinder(h));
+    const mergedHoles =
+      holeGeos.length === 1 ? holeGeos[0] : mergeGeometries(holeGeos, false) ?? holeGeos[0];
+    const holesBrush = new Brush(sanitizeForCSG(mergedHoles));
+    holesBrush.updateMatrixWorld();
+
+    const resultBrush = evaluator.evaluate(shellBrush, holesBrush, SUBTRACTION);
+    const finalGeo = sanitizeForCSG(resultBrush.geometry);
+    finalGeo.computeVertexNormals();
+
+    const computedVol = computeMeshVolumeMm3(finalGeo);
+    const safeVol = computedVol > 0 && computedVol < outerVol ? computedVol : baseHollowVol;
+    onProgress?.(100, 'Concluído!');
+    return {
+      geometry: finalGeo,
+      volumeMm3: safeVol,
+      cavityVolumeMm3: Math.max(0, outerVol - safeVol),
+      hollowed: true,
+    };
+  } catch (err) {
+    console.warn('CSG fallback to merged hollow shell:', err);
+    return {
+      geometry: hollowShell,
+      volumeMm3: baseHollowVol,
+      cavityVolumeMm3: cavityVol,
+      hollowed: true,
+    };
+  }
+}
+
 /**
  * Fast incremental single-hole CSG subtraction on an ALREADY hollowed shell.
  * Avoids recomputing Voxel SDF, cavity boolean, and previous holes!

@@ -2,7 +2,11 @@ import * as THREE from 'three';
 import { StateCreator } from 'zustand';
 import { ModelInstance, Plate, Vec3 } from '../../types/slicer';
 import { getGeometry, registerGeometry } from '../../engine/geometryUtils';
-import { drillSingleHoleIncremental, hollowAndDrillGeometry } from '../../engine/hollowEngine';
+import {
+  drillSingleHoleIncremental,
+  hollowAndDrillGeometry,
+  hollowAndDrillGeometryAsync,
+} from '../../engine/hollowEngine';
 import {
   autoSegmentModel,
   clearPaintRegions,
@@ -51,64 +55,107 @@ export const createHollowAndPaintSlice: StateCreator<
 
   setHollowParams: (patch) => set((s) => ({ ...s, ...patch })),
 
-  hollowSelectedModel: () =>
-    set((s) => {
-      const plate = s.plates.find((p) => p.id === s.activePlateId);
-      const model = plate?.models.find((m) => m.id === s.selectedModelId);
-      if (!plate || !model) {
-        return { statusMessage: 'Selecione um modelo para vazar' };
+  hollowSelectedModel: () => {
+    const s0 = get();
+    if (isDrillingHole || s0.loadingBanner) return;
+    const plate0 = s0.plates.find((p) => p.id === s0.activePlateId);
+    const model0 = plate0?.models.find((m) => m.id === s0.selectedModelId);
+    if (!plate0 || !model0) {
+      set({ statusMessage: 'Selecione um modelo para vazar' });
+      return;
+    }
+    const origGeo = getGeometry(model0.originalGeometryId);
+    if (!origGeo) return;
+
+    const avgScale =
+      (Math.abs(model0.scale[0]) + Math.abs(model0.scale[1]) + Math.abs(model0.scale[2])) / 3;
+    const localWall = s0.hollowWallMm / Math.max(0.1, avgScale);
+    const targetPlateId = s0.activePlateId;
+    const targetModelId = model0.id;
+    const targetWallMm = s0.hollowWallMm;
+    const targetQuality = s0.hollowQuality;
+
+    isDrillingHole = true;
+    set({
+      loadingTitle: `Vazando "${model0.name}" (parede ${targetWallMm} mm)`,
+      loadingBanner: 'Preparando geometria original...',
+      loadingProgress: 5,
+    });
+
+    void (async () => {
+      try {
+        const res = await hollowAndDrillGeometryAsync(
+          origGeo,
+          localWall,
+          targetQuality,
+          model0.drainHoles,
+          (pct, stage) => {
+            set({ loadingProgress: pct, loadingBanner: stage });
+          }
+        );
+
+        if (!res.hollowed) {
+          set({
+            loadingBanner: null,
+            loadingTitle: null,
+            loadingProgress: null,
+            statusMessage: `Modelo muito fino para parede de ${targetWallMm} mm — tente reduzir a espessura.`,
+          });
+          return;
+        }
+
+        const newGeoId = uid('geo_hollow');
+        registerGeometry(newGeoId, res.geometry);
+
+        const savedMm3 = Math.max(0, model0.originalVolumeMm3 - res.volumeMm3);
+        const savingsPct =
+          model0.originalVolumeMm3 > 0 ? (savedMm3 / model0.originalVolumeMm3) * 100 : 0;
+
+        set((s) => {
+          const snap: HistorySnapshot = {
+            plates: clonePlatesForHistory(s.plates),
+            activePlateId: s.activePlateId,
+          };
+          return {
+            plates: s.plates.map((p) =>
+              p.id === targetPlateId
+                ? {
+                    ...p,
+                    models: p.models.map((m) =>
+                      m.id === targetModelId
+                        ? {
+                            ...m,
+                            geometryId: newGeoId,
+                            baseVolumeMm3: res.volumeMm3,
+                            hollow: {
+                              enabled: true,
+                              wallThicknessMm: targetWallMm,
+                              quality: targetQuality,
+                              savedVolumeMm3: savedMm3,
+                              savingsPercent: savingsPct,
+                            },
+                          }
+                        : m
+                    ),
+                  }
+                : p
+            ),
+            historyPast: [...s.historyPast, snap].slice(-30),
+            historyFuture: [],
+            loadingBanner: null,
+            loadingTitle: null,
+            loadingProgress: null,
+            statusMessage: `Peça vazada (parede ${targetWallMm} mm) • Economia de ${(
+              (savedMm3 * Math.abs(model0.scale[0] * model0.scale[1] * model0.scale[2])) /
+              1000
+            ).toFixed(2)} mL (-${savingsPct.toFixed(0)}%)`,
+          };
+        });
+      } finally {
+        isDrillingHole = false;
       }
-      const origGeo = getGeometry(model.originalGeometryId);
-      if (!origGeo) return s;
-
-      const avgScale =
-        (Math.abs(model.scale[0]) + Math.abs(model.scale[1]) + Math.abs(model.scale[2])) / 3;
-      const localWall = s.hollowWallMm / Math.max(0.1, avgScale);
-
-      const res = hollowAndDrillGeometry(origGeo, localWall, s.hollowQuality, model.drainHoles);
-      if (!res.hollowed) {
-        return {
-          statusMessage: `Modelo muito fino para parede de ${s.hollowWallMm} mm — tente reduzir a espessura.`,
-        };
-      }
-
-      const newGeoId = uid('geo_hollow');
-      registerGeometry(newGeoId, res.geometry);
-
-      const savedMm3 = Math.max(0, model.originalVolumeMm3 - res.volumeMm3);
-      const savingsPct =
-        model.originalVolumeMm3 > 0 ? (savedMm3 / model.originalVolumeMm3) * 100 : 0;
-
-      return {
-        plates: s.plates.map((p) =>
-          p.id === s.activePlateId
-            ? {
-                ...p,
-                models: p.models.map((m) =>
-                  m.id === model.id
-                    ? {
-                        ...m,
-                        geometryId: newGeoId,
-                        baseVolumeMm3: res.volumeMm3,
-                        hollow: {
-                          enabled: true,
-                          wallThicknessMm: s.hollowWallMm,
-                          quality: s.hollowQuality,
-                          savedVolumeMm3: savedMm3,
-                          savingsPercent: savingsPct,
-                        },
-                      }
-                    : m
-                ),
-              }
-            : p
-        ),
-        statusMessage: `Peça vazada (parede ${s.hollowWallMm} mm) • Economia de ${(
-          (savedMm3 * Math.abs(model.scale[0] * model.scale[1] * model.scale[2])) /
-          1000
-        ).toFixed(2)} mL (-${savingsPct.toFixed(0)}%)`,
-      };
-    }),
+    })();
+  },
 
   restoreSelectedModelSolid: () =>
     set((s) => {
@@ -179,7 +226,12 @@ export const createHollowAndPaintSlice: StateCreator<
     }
 
     isDrillingHole = true;
-    set({ statusMessage: `Perfurando furo Ø${s0.drainHoleDiameterMm} mm...` });
+    set({
+      loadingTitle: `Perfurando Furo Ø${s0.drainHoleDiameterMm} mm`,
+      loadingBanner: 'Aplicando operação booleana CSG na parede...',
+      loadingProgress: null,
+      statusMessage: `Perfurando furo Ø${s0.drainHoleDiameterMm} mm...`,
+    });
 
     // Defer CSG by 1 frame so the UI updates status immediately and blocks queued duplicate clicks
     window.setTimeout(() => {
@@ -262,6 +314,7 @@ export const createHollowAndPaintSlice: StateCreator<
       } finally {
         isDrillingHole = false;
         lastHoleAt = Date.now();
+        set({ loadingBanner: null, loadingTitle: null, loadingProgress: null });
       }
     }, 16);
   },

@@ -268,6 +268,8 @@ export interface SlicerState {
   paintVersion: number;
   statusMessage: string | null;
   loadingBanner: string | null;
+  loadingTitle: string | null;
+  loadingProgress: number | null;
   historyPast: HistorySnapshot[];
   historyFuture: HistorySnapshot[];
 

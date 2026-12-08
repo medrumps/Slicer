@@ -42,6 +42,8 @@ export const useSlicerStore = create<SlicerState>((...a) => ({
   paintVersion: 0,
   statusMessage: 'Creality LD-002H carregada • 2 placas prontas para teste',
   loadingBanner: null,
+  loadingTitle: null,
+  loadingProgress: null,
   historyPast: [],
   historyFuture: [],
 

@@ -10,6 +10,8 @@ export const App: React.FC = () => {
   const [sliceOpen, setSliceOpen] = useState(false);
   const statusMessage = useSlicerStore((s) => s.statusMessage);
   const loadingBanner = useSlicerStore((s) => s.loadingBanner);
+  const loadingTitle = useSlicerStore((s) => s.loadingTitle);
+  const loadingProgress = useSlicerStore((s) => s.loadingProgress);
   const activePlate = useSlicerStore((s) => s.plates.find((p) => p.id === s.activePlateId));
 
   useEffect(() => {
@@ -67,11 +69,29 @@ export const App: React.FC = () => {
       </div>
       <SlicePreviewModal open={sliceOpen} onClose={() => setSliceOpen(false)} />
       {loadingBanner && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center">
-          <div className="px-6 py-5 rounded-2xl bg-[#141824] border border-sky-500/40 shadow-2xl max-w-md w-full text-center space-y-3">
-            <div className="w-8 h-8 mx-auto rounded-full border-2 border-sky-400 border-t-transparent animate-spin" />
-            <div className="text-sm font-bold text-white">Preparando Fallen Angel (LD-002H)</div>
-            <div className="text-xs text-sky-300">{loadingBanner}</div>
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center">
+          <div className="px-6 py-5 rounded-2xl bg-[#141824] border border-violet-500/40 shadow-2xl max-w-md w-full text-center space-y-3">
+            <div className="relative w-10 h-10 mx-auto">
+              <div className="absolute inset-0 rounded-full border-2 border-violet-500/25" />
+              <div className="absolute inset-0 rounded-full border-2 border-violet-400 border-t-transparent animate-spin" />
+              {loadingProgress != null && (
+                <span className="absolute inset-0 flex items-center justify-center text-[10px] font-mono font-bold text-violet-200">
+                  {Math.round(loadingProgress)}%
+                </span>
+              )}
+            </div>
+            <div className="text-sm font-bold text-white">
+              {loadingTitle ?? 'Processando...'}
+            </div>
+            <div className="text-xs text-violet-200/90">{loadingBanner}</div>
+            {loadingProgress != null && (
+              <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-violet-500 via-sky-400 to-emerald-400 transition-all duration-200 ease-out"
+                  style={{ width: `${Math.max(4, Math.min(100, loadingProgress))}%` }}
+                />
+              </div>
+            )}
           </div>
         </div>
       )}
