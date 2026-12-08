@@ -221,50 +221,103 @@ function buildInnerCavityGeometry(
   const bvh = new MeshBVH(outerGeometry);
 
   const field = new Float32Array(nx * ny * nz).fill(wallThicknessMm);
+  const votes = new Uint8Array(nx * ny * nz);
   const idx = (x: number, y: number, z: number) => x + nx * (y + ny * z);
 
-  // Fast column raycast parity (+Y) to identify interior voxels
-  const ray = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0, 1, 0));
-  const pt = new THREE.Vector3();
-  const hitTarget = { point: new THREE.Vector3(), distance: 0, faceIndex: 0 };
-
-  let hasDeepInterior = false;
-
-  for (let z = 0; z < nz; z++) {
-    const wz = origin.z + z * step;
-    for (let x = 0; x < nx; x++) {
-      const wx = origin.x + x * step;
-      ray.origin.set(wx, origin.y - 2, wz);
-
-      const hits = bvh.raycast(ray, THREE.DoubleSide);
-      if (hits.length < 2) continue;
-
-      // Sort intersection Y positions
-      const ys = hits.map((h) => h.point.y).sort((a, b) => a - b);
-
-      // Deduplicate nearly identical hits (shared triangle edges)
-      const cleanYs: number[] = [];
-      for (const yv of ys) {
-        if (cleanYs.length === 0 || yv - cleanYs[cleanYs.length - 1] > 1e-4) {
-          cleanYs.push(yv);
-        }
+  // Robust 3-axis majority-vote parity raycast (+Y, +X, +Z) with tiny sub-micron jitter
+  // to avoid edge-grazing parity errors that cause external "skewer" artifacts.
+  const collectCleanHits = (ray: THREE.Ray, axis: 'x' | 'y' | 'z'): number[] => {
+    const hits = bvh.raycast(ray, THREE.DoubleSide);
+    if (hits.length < 2) return [];
+    const vals = hits.map((h) => h.point[axis]).sort((a, b) => a - b);
+    const clean: number[] = [];
+    for (const v of vals) {
+      if (clean.length === 0 || v - clean[clean.length - 1] > 1e-4) {
+        clean.push(v);
       }
+    }
+    // If an odd number of hits occurred due to grazing an edge/vertex, discard this ray's vote
+    if (clean.length % 2 !== 0) return [];
+    return clean;
+  };
+
+  const ray = new THREE.Ray();
+
+  // Pass 1: +Y columns
+  ray.direction.set(0, 1, 0);
+  for (let z = 1; z < nz - 1; z++) {
+    const wz = origin.z + z * step + 1.37e-5;
+    for (let x = 1; x < nx - 1; x++) {
+      const wx = origin.x + x * step + 2.11e-5;
+      ray.origin.set(wx, origin.y - 2, wz);
+      const cleanYs = collectCleanHits(ray, 'y');
+      if (cleanYs.length < 2) continue;
 
       let hitIdx = 0;
-      for (let y = 0; y < ny; y++) {
+      for (let y = 1; y < ny - 1; y++) {
         const wy = origin.y + y * step;
-        while (hitIdx < cleanYs.length && cleanYs[hitIdx] < wy) {
-          hitIdx++;
-        }
-        const isInside = hitIdx % 2 === 1;
-        if (isInside) {
-          pt.set(wx, wy, wz);
-          const closest = bvh.closestPointToPoint(pt, hitTarget);
-          const dist = closest ? closest.distance : 0;
-          const phi = wallThicknessMm - dist; // negative = inside hollow cavity
-          field[idx(x, y, z)] = phi;
-          if (phi < 0) hasDeepInterior = true;
-        }
+        while (hitIdx < cleanYs.length && cleanYs[hitIdx] < wy) hitIdx++;
+        if (hitIdx % 2 === 1) votes[idx(x, y, z)]++;
+      }
+    }
+  }
+
+  // Pass 2: +X rows
+  ray.direction.set(1, 0, 0);
+  for (let z = 1; z < nz - 1; z++) {
+    const wz = origin.z + z * step - 1.73e-5;
+    for (let y = 1; y < ny - 1; y++) {
+      const wy = origin.y + y * step + 1.91e-5;
+      ray.origin.set(origin.x - 2, wy, wz);
+      const cleanXs = collectCleanHits(ray, 'x');
+      if (cleanXs.length < 2) continue;
+
+      let hitIdx = 0;
+      for (let x = 1; x < nx - 1; x++) {
+        const wx = origin.x + x * step;
+        while (hitIdx < cleanXs.length && cleanXs[hitIdx] < wx) hitIdx++;
+        if (hitIdx % 2 === 1) votes[idx(x, y, z)]++;
+      }
+    }
+  }
+
+  // Pass 3: +Z rows
+  ray.direction.set(0, 0, 1);
+  for (let y = 1; y < ny - 1; y++) {
+    const wy = origin.y + y * step - 1.57e-5;
+    for (let x = 1; x < nx - 1; x++) {
+      const wx = origin.x + x * step - 2.29e-5;
+      ray.origin.set(wx, wy, origin.z - 2);
+      const cleanZs = collectCleanHits(ray, 'z');
+      if (cleanZs.length < 2) continue;
+
+      let hitIdx = 0;
+      for (let z = 1; z < nz - 1; z++) {
+        const wz = origin.z + z * step;
+        while (hitIdx < cleanZs.length && cleanZs[hitIdx] < wz) hitIdx++;
+        if (hitIdx % 2 === 1) votes[idx(x, y, z)]++;
+      }
+    }
+  }
+
+  const pt = new THREE.Vector3();
+  const hitTarget = { point: new THREE.Vector3(), distance: 0, faceIndex: 0 };
+  let hasDeepInterior = false;
+
+  // Only voxels confirmed inside by at least 2 of 3 orthogonal axes (and not on outer grid boundary)
+  for (let z = 1; z < nz - 1; z++) {
+    const wz = origin.z + z * step;
+    for (let y = 1; y < ny - 1; y++) {
+      const wy = origin.y + y * step;
+      for (let x = 1; x < nx - 1; x++) {
+        if (votes[idx(x, y, z)] < 2) continue;
+        const wx = origin.x + x * step;
+        pt.set(wx, wy, wz);
+        const closest = bvh.closestPointToPoint(pt, hitTarget);
+        const dist = closest ? closest.distance : 0;
+        const phi = wallThicknessMm - dist; // negative = inside hollow cavity
+        field[idx(x, y, z)] = phi;
+        if (phi < 0) hasDeepInterior = true;
       }
     }
   }
