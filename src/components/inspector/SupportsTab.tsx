@@ -208,12 +208,14 @@ export const SupportsTab: React.FC<SupportsTabProps> = ({ activePlate, selectedM
       <div className="space-y-2">
         <button
           onClick={() => autoOrientSelectedModel(true)}
-          disabled={!selectedModel}
+          disabled={!activePlate || activePlate.models.length === 0}
           className="w-full py-2.5 px-3 rounded-lg bg-gradient-to-r from-amber-400 via-emerald-400 to-teal-400 hover:brightness-110 disabled:opacity-40 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition cursor-pointer"
-          title="Encontra o melhor ângulo para reduzir overhangs e força de sucção, eleva a peça e gera os suportes econômicos em 1 clique"
+          title="Orienta todas as peças da mesa no melhor ângulo, distribui automaticamente em múltiplas placas se necessário e gera os suportes econômicos em 1 clique"
         >
           <Wand2 className="w-4 h-4" />
-          Mágica: Rotação Ideal + Suportes
+          {activePlate && activePlate.models.length > 1
+            ? `Mágica: Orientar, Distribuir (${activePlate.models.length}) + Suportes`
+            : 'Mágica: Rotação Ideal + Suportes'}
         </button>
 
         <button
