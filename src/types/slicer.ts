@@ -40,9 +40,9 @@ export interface PrintSettings {
 
 export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
   layerHeightMm: 0.05,
-  bottomLayers: 5,
-  bottomExposureSec: 28,
-  normalExposureSec: 2.5,
+  bottomLayers: 6,
+  bottomExposureSec: 15,
+  normalExposureSec: 2.0,
   liftDistanceMm: 6,
   liftSpeedMmMin: 65,
   retractSpeedMmMin: 150,

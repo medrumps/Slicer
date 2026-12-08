@@ -300,6 +300,24 @@ export const BUILTIN_PRINTER_PRESETS: PrinterProfile[] = [
 
 export const BUILTIN_RESIN_PRESETS: ResinProfile[] = [
   {
+    id: 'resin-acqua-art-ld002h',
+    name: 'Acqua Art (Padrão LD-002H)',
+    description: 'Parâmetros calibrados Acqua Art para Creality LD-002H (0,05mm • 2,0s • 15s base • 6 cam.)',
+    colorHex: '#2dd4bf',
+    settings: {
+      layerHeightMm: 0.05,
+      bottomLayers: 6,
+      bottomExposureSec: 15,
+      normalExposureSec: 2.0,
+      liftDistanceMm: 6,
+      liftSpeedMmMin: 65,
+      retractSpeedMmMin: 150,
+      lightOffDelaySec: 1.0,
+      resinPricePerLiter: 180,
+      antiAliasingLevel: 2,
+    },
+  },
+  {
     id: 'resin-standard-gray',
     name: 'Standard Cinza 405nm',
     description: 'Uso geral, excelente equilíbrio entre detalhe e velocidade',
