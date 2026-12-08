@@ -36,10 +36,13 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
   isDraggingFile,
 }) => {
   const plates = useSlicerStore((s) => s.plates);
+  const activePlateId = useSlicerStore((s) => s.activePlateId);
   const assemblyPreview = useSlicerStore((s) => s.assemblyPreview);
   const showOverhangHeatmap = useSlicerStore((s) => s.showOverhangHeatmap);
   const showBuildVolume = useSlicerStore((s) => s.showBuildVolume);
   const xrayMode = useSlicerStore((s) => s.xrayMode);
+  const clippingPercent = useSlicerStore((s) => s.clippingPercent);
+  const layerHeightMm = useSlicerStore((s) => s.printSettings.layerHeightMm);
   const zLiftMm = useSlicerStore((s) => s.supportSettings.zLiftMm);
 
   const autoOrientSelectedModel = useSlicerStore((s) => s.autoOrientSelectedModel);
@@ -49,7 +52,21 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
   const toggleXrayMode = useSlicerStore((s) => s.toggleXrayMode);
   const toggleOverhangHeatmap = useSlicerStore((s) => s.toggleOverhangHeatmap);
   const toggleBuildVolume = useSlicerStore((s) => s.toggleBuildVolume);
+  const setClippingPercent = useSlicerStore((s) => s.setClippingPercent);
   const scaleAssemblyToHeight = useSlicerStore((s) => s.scaleAssemblyToHeight);
+
+  const maxPlateY = useMemo(() => {
+    const activePlate = plates.find((p) => p.id === activePlateId) ?? plates[0];
+    let maxY = 40;
+    for (const m of activePlate?.models ?? []) {
+      const topY = m.position[1] + (m.baseSize[1] * Math.abs(m.scale[1])) / 2;
+      if (topY > maxY) maxY = topY;
+    }
+    return maxY + 2;
+  }, [plates, activePlateId]);
+
+  const currentCutMm = (clippingPercent / 100) * maxPlateY;
+  const currentCutLayer = Math.max(1, Math.round(currentCutMm / Math.max(0.01, layerHeightMm)));
 
   const assemblyStats = useMemo(() => computeAssemblyStats(plates), [plates]);
   const [targetHeightStr, setTargetHeightStr] = useState('');
@@ -345,6 +362,51 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
           </>
         )}
       </div>
+
+      {/* Always-Available Vertical Layer / Z-Cut Inspection Slider (Right Edge of Viewport) */}
+      {!assemblyPreview && (
+        <div
+          className="absolute right-3 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-2 py-2.5 px-2 rounded-2xl bg-[#121622]/90 border border-slate-700/80 shadow-xl backdrop-blur-md select-none"
+          title="Arraste para inspecionar camadas (Corte Horizontal Z)"
+        >
+          <span className="text-[9px] font-bold uppercase tracking-wider text-violet-300">
+            Camada
+          </span>
+
+          <div className="text-center leading-tight">
+            <div className="text-[11px] font-mono font-bold text-white">
+              {clippingPercent < 100 ? `${currentCutMm.toFixed(1)}` : '100%'}
+            </div>
+            <div className="text-[9px] font-mono text-slate-400">
+              {clippingPercent < 100 ? `mm • C.${currentCutLayer}` : 'Inteiro'}
+            </div>
+          </div>
+
+          <input
+            type="range"
+            min={5}
+            max={100}
+            step={1}
+            value={clippingPercent}
+            onChange={(e) => setClippingPercent(Number(e.target.value))}
+            aria-label="Corte horizontal de camadas (Z)"
+            style={{ writingMode: 'vertical-lr', direction: 'rtl' }}
+            className="h-44 w-4 accent-violet-400 cursor-pointer"
+          />
+
+          {clippingPercent < 100 ? (
+            <button
+              onClick={() => setClippingPercent(100)}
+              title="Restaurar visualização completa (100%)"
+              className="px-1.5 py-0.5 rounded-md bg-violet-500/25 hover:bg-violet-500/40 border border-violet-400/50 text-[9px] font-bold text-violet-200 cursor-pointer transition"
+            >
+              100%
+            </button>
+          ) : (
+            <span className="text-[9px] text-slate-500 font-mono">Z</span>
+          )}
+        </div>
+      )}
 
       {/* Drag & drop overlay */}
       {isDraggingFile && (
