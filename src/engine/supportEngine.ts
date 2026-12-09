@@ -409,23 +409,43 @@ export function generateSmartSupportsForPlate(
       }
     }
 
-    // Extract confirmed topological local Y-minima (true islands!)
+    // Extract confirmed topological local Y-minima (filtering out tiny 0.1mm sculpted wall wrinkles!)
     if (settings.protectIslands) {
       const topoIslands: { point: THREE.Vector3; normal: THREE.Vector3 }[] = [];
+      const downDir = new THREE.Vector3(0, -1, 0);
+      const probeOffsets: [number, number][] = [
+        [0, 0],
+        [0.35, 0],
+        [-0.35, 0],
+        [0, 0.35],
+        [0, -0.35],
+      ];
+
       for (let vid = 0; vid < vPosX.length; vid++) {
         if (hasLowerNb[vid] !== 0) continue;
         if (vPosY[vid] < 0.45) continue;
-        if (vNormY[vid] > -0.05) continue; // Ignore upward-facing saddle artifacts
+        if (vNormY[vid] > -0.18) continue; // Ignore near-vertical wall wrinkles
         const pt = new THREE.Vector3(vPosX[vid], vPosY[vid], vPosZ[vid]);
         if (isSealedInterior(pt)) continue;
 
-        // Verify no geometry immediately below this point within 0.9mm
-        const downRay = new THREE.Ray(
-          new THREE.Vector3(pt.x, pt.y - 0.1, pt.z),
-          new THREE.Vector3(0, -1, 0)
-        );
-        const hit = bvh.raycastFirst(downRay, THREE.DoubleSide);
-        if (!hit || hit.distance > 0.9) {
+        // Prominence check: a REAL floating island (like a sword hook, elbow, cape tip) has open air
+        // directly below it (center ray + at least 3 of 5 micro-offset rays clear > 1.2mm).
+        // Tiny sculpted dimples on a slanted wall hit the wall immediately and get filtered out!
+        let clearCount = 0;
+        let centerClear = false;
+        for (let k = 0; k < probeOffsets.length; k++) {
+          const [ox, oz] = probeOffsets[k];
+          const downRay = new THREE.Ray(
+            new THREE.Vector3(pt.x + ox, pt.y - 0.12, pt.z + oz),
+            downDir
+          );
+          const hit = bvh.raycastFirst(downRay, THREE.DoubleSide);
+          if (!hit || hit.distance > 1.2) {
+            clearCount++;
+            if (k === 0) centerClear = true;
+          }
+        }
+        if (centerClear && clearCount >= 3) {
           topoIslands.push({
             point: pt,
             normal: new THREE.Vector3(vNormX[vid], vNormY[vid], vNormZ[vid]).normalize(),
@@ -433,13 +453,13 @@ export function generateSmartSupportsForPlate(
         }
       }
 
-      // Deduplicate closely clustered flat-tip island vertices within 1.1mm
+      // Deduplicate closely clustered island vertices within 2.4mm (clean, surgical, non-excessive!)
       topoIslands.sort((a, b) => a.point.y - b.point.y);
       const keptIslands: { point: THREE.Vector3; normal: THREE.Vector3 }[] = [];
       for (const isl of topoIslands) {
         let dup = false;
         for (const k of keptIslands) {
-          if (isl.point.distanceToSquared(k.point) < 1.1 * 1.1) {
+          if (isl.point.distanceToSquared(k.point) < 2.4 * 2.4) {
             dup = true;
             break;
           }
@@ -474,10 +494,10 @@ export function generateSmartSupportsForPlate(
   for (const cand of rawCandidates) {
     const isSteepRed = cand.normal.y < -0.78;
     const minDist = cand.isIsland
-      ? 1.1
+      ? 2.2
       : isSteepRed
-      ? Math.max(2.6, spacingMm * 0.72)
-      : spacingMm;
+      ? Math.max(3.2, spacingMm * 0.85)
+      : spacingMm * 1.15;
     let tooClose = false;
     for (const s of selected) {
       if (cand.isIsland && !s.isIsland) continue;
@@ -607,7 +627,7 @@ export function generateSmartSupportsForPlate(
       used.add(i);
 
       for (const j of indices) {
-        if (used.has(j) || cluster.length >= 5) continue;
+        if (used.has(j) || cluster.length >= 7) continue;
         const other = plateBoundTips[j];
         const horizDist = Math.hypot(
           seed.tipEnd.x - other.tipEnd.x,
@@ -615,7 +635,7 @@ export function generateSmartSupportsForPlate(
         );
         const vertDiff = Math.abs(seed.tipEnd.y - other.tipEnd.y);
 
-        if (horizDist <= settings.mergeRadiusMm && vertDiff <= settings.mergeRadiusMm * 1.15) {
+        if (horizDist <= settings.mergeRadiusMm * 1.15 && vertDiff <= settings.mergeRadiusMm * 1.35) {
           cluster.push(other);
           used.add(j);
         }
@@ -830,25 +850,26 @@ export function generateSmartSupportsForPlate(
         if (i === j) continue;
         const b = trunks[j];
         const d = Math.hypot(a.basePoint[0] - b.basePoint[0], a.basePoint[2] - b.basePoint[2]);
-        if (d >= 2.5 && d <= settings.braceRadiusMm) {
+        if (d >= 4.5 && d <= settings.braceRadiusMm) {
           neighbors.push({ idx: j, dist: d });
         }
       }
       neighbors.sort((u, v) => u.dist - v.dist);
 
-      for (const n of neighbors.slice(0, 2)) {
+      // Clean structural bracing: connect each tall trunk (>16mm) to its 1 closest neighbor every ~16-22mm
+      for (const n of neighbors.slice(0, 1)) {
         const pairKey = i < n.idx ? `${i}-${n.idx}` : `${n.idx}-${i}`;
         if (paired.has(pairKey)) continue;
         paired.add(pairKey);
 
         const b = trunks[n.idx];
         const maxSharedH = Math.min(a.topPoint[1], b.topPoint[1]);
-        const minH = settings.baseHeightMm + 1.2;
-        if (maxSharedH - minH < 4.5) continue;
+        const minH = settings.baseHeightMm + 3.0;
+        if (maxSharedH < 16.0 || maxSharedH - minH < 10.0) continue;
 
-        const tierHeight = Math.min(13, Math.max(5.5, n.dist * 0.95));
-        for (let y = minH; y + 3.5 <= maxSharedH; y += tierHeight) {
-          const yTop = Math.min(y + tierHeight * 0.85, maxSharedH - 0.5);
+        const tierHeight = Math.min(22, Math.max(13, n.dist * 1.45));
+        for (let y = minH; y + 8.0 <= maxSharedH; y += tierHeight) {
+          const yTop = Math.min(y + tierHeight * 0.72, maxSharedH - 1.5);
 
           const pA1 = interpolateTrunk(a, y);
           const pB2 = interpolateTrunk(b, yTop);

@@ -1,5 +1,6 @@
 import { StateCreator } from 'zustand';
 import { Vec3 } from '../../types/slicer';
+import { clampPositionAbovePlate } from '../../engine/geometryUtils';
 import {
   computeSupportStats,
   connectSupportsManually,
@@ -59,12 +60,24 @@ export const createSupportSlice: StateCreator<
         plates: clonePlatesForHistory(s.plates),
         activePlateId: s.activePlateId,
       };
-      const res = generateSmartSupportsForPlate(plate.models, s.supportSettings);
+      // Ensure every model has at least zLiftMm clearance above the plate (just like Magic!)
+      const liftedModels = plate.models.map((m) => ({
+        ...m,
+        position: clampPositionAbovePlate(
+          m.geometryId,
+          m.position,
+          m.rotation,
+          m.scale,
+          s.supportSettings.zLiftMm
+        ),
+      }));
+      const res = generateSmartSupportsForPlate(liftedModels, s.supportSettings);
       return {
         plates: s.plates.map((p) =>
           p.id === s.activePlateId
             ? {
                 ...p,
+                models: liftedModels,
                 supports: res.supports,
                 trunks: res.trunks,
                 braces: res.braces,
@@ -90,10 +103,21 @@ export const createSupportSlice: StateCreator<
       let totalSups = 0;
       const nextPlates = s.plates.map((p) => {
         if (p.models.length === 0) return p;
-        const res = generateSmartSupportsForPlate(p.models, s.supportSettings);
+        const liftedModels = p.models.map((m) => ({
+          ...m,
+          position: clampPositionAbovePlate(
+            m.geometryId,
+            m.position,
+            m.rotation,
+            m.scale,
+            s.supportSettings.zLiftMm
+          ),
+        }));
+        const res = generateSmartSupportsForPlate(liftedModels, s.supportSettings);
         totalSups += res.stats.totalSupports;
         return {
           ...p,
+          models: liftedModels,
           supports: res.supports,
           trunks: res.trunks,
           braces: res.braces,
