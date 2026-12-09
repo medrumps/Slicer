@@ -20,6 +20,8 @@ export interface PrinterProfile {
   resY: number;
   pixelSizeMm: number;
   outputFormat: string;
+  /** True for Chitu printers whose physical LCD is portrait (e.g. LD-002H: 1620x2560) while the 3D bed is shown landscape */
+  ctbPortraitLcd?: boolean;
   isCustom?: boolean;
 }
 

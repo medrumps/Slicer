@@ -168,6 +168,9 @@ function capturePlateThumbnail(
   const gl = renderer.getContext();
   const pixels = new Uint8Array(width * height * 4);
   gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+  suppGeo?.dispose();
+  modelMat.dispose();
+  renderer.forceContextLoss();
   renderer.dispose();
 
   // Flip Y because WebGL origin is bottom-left
@@ -190,7 +193,8 @@ function createGpuLayerRenderer(
   plate: Plate,
   printer: PrinterProfile,
   width: number,
-  height: number
+  height: number,
+  portraitSwap = false
 ) {
   const { backScene, frontScene, maxHeightMm, cleanup } = buildSliceScenes(plate);
 
@@ -209,11 +213,11 @@ function createGpuLayerRenderer(
   // Orthographic camera positioned at Y = +300 looking straight DOWN (-Y).
   // Setting camera.near = 300 - sliceY clips everything ABOVE sliceY, leaving only geometry below sliceY!
   const camY = 300;
-  const halfW = printer.widthMm / 2;
-  const halfD = printer.depthMm / 2;
-  const camera = new THREE.OrthographicCamera(-halfW, halfW, halfD, -halfD, 1, camY + 50);
+  const camHalfX = (portraitSwap ? printer.depthMm : printer.widthMm) / 2;
+  const camHalfY = (portraitSwap ? printer.widthMm : printer.depthMm) / 2;
+  const camera = new THREE.OrthographicCamera(-camHalfX, camHalfX, camHalfY, -camHalfY, 1, camY + 50);
   camera.position.set(0, camY, 0);
-  camera.up.set(0, 0, -1);
+  camera.up.set(portraitSwap ? 1 : 0, 0, portraitSwap ? 0 : -1);
   camera.lookAt(0, 0, 0);
 
   // Fullscreen white quad scene using Three.js native stencilFunc = NotEqual 0
@@ -235,14 +239,14 @@ function createGpuLayerRenderer(
   quadScene.add(quadMesh);
 
   const rgbaBuf = new Uint8Array(width * height * 4);
-  const pixelW = printer.widthMm / width;
-  const pixelD = printer.depthMm / height;
+  const pixelW = (camHalfX * 2) / width;
+  const pixelD = (camHalfY * 2) / height;
 
   const renderSingleSample = (sliceY: number, jitterX: number, jitterZ: number): void => {
-    camera.left = -halfW + jitterX;
-    camera.right = halfW + jitterX;
-    camera.top = halfD + jitterZ;
-    camera.bottom = -halfD + jitterZ;
+    camera.left = -camHalfX + jitterX;
+    camera.right = camHalfX + jitterX;
+    camera.top = camHalfY + jitterZ;
+    camera.bottom = -camHalfY + jitterZ;
     camera.near = Math.max(0.1, camY - sliceY);
     camera.far = camY + 50;
     camera.updateProjectionMatrix();
@@ -550,11 +554,12 @@ export async function slicePlateToCTB(
   estimatedCost: number,
   onProgress?: (pct: number, currentLayer: number, totalLayers: number) => void
 ): Promise<{ buffer: ArrayBuffer; layerCount: number; sliceVolumeMl: number; sizeBytes: number }> {
-  const width = printer.resX;
-  const height = printer.resY;
+  const isPortraitLcd = !!printer.ctbPortraitLcd;
+  const width = isPortraitLcd ? Math.min(printer.resX, printer.resY) : printer.resX;
+  const height = isPortraitLcd ? Math.max(printer.resX, printer.resY) : printer.resY;
   const aa = settings.antiAliasingLevel ?? 1;
 
-  const gpu = createGpuLayerRenderer(plate, printer, width, height);
+  const gpu = createGpuLayerRenderer(plate, printer, width, height, isPortraitLcd);
   const layerCount = Math.max(1, Math.ceil(gpu.maxHeightMm / Math.max(0.01, settings.layerHeightMm)));
 
   const ctbLayers: CTBSlicedLayer[] = [];
