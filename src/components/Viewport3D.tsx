@@ -43,6 +43,7 @@ export const Viewport3D: React.FC = () => {
     floors: THREE.Object3D[];
   }>({ models: [], supports: [], floors: [] });
   const activeModelMeshesRef = useRef<Map<string, THREE.Mesh>>(new Map());
+  const clipYRef = useRef<number | null>(null);
 
   // Initialize Three.js once
   useEffect(() => {
@@ -271,7 +272,10 @@ export const Viewport3D: React.FC = () => {
 
       if (state.activeTool === 'add-support' || state.activeTool === 'add-micro-support') {
         deleteRing.visible = false;
-        const hits = raycaster.intersectObjects(pickablesRef.current.models, false);
+        const clipY = clipYRef.current;
+        const hits = raycaster
+          .intersectObjects(pickablesRef.current.models, false)
+          .filter((h) => clipY === null || h.point.y <= clipY + 0.05);
         if (hits.length > 0) {
           const pt = hits[0].point;
           const ghostColor = state.activeTool === 'add-micro-support' ? '#a3e635' : '#34d399';
@@ -294,7 +298,10 @@ export const Viewport3D: React.FC = () => {
         }
       } else if (state.activeTool === 'delete-support') {
         ghostGroup.visible = false;
-        const hits = raycaster.intersectObjects(pickablesRef.current.supports, false);
+        const clipY = clipYRef.current;
+        const hits = raycaster
+          .intersectObjects(pickablesRef.current.supports, false)
+          .filter((h) => clipY === null || h.point.y <= clipY + 0.05);
         if (hits.length > 0) {
           deleteRing.visible = true;
           deleteRing.position.copy(hits[0].point);
@@ -365,7 +372,10 @@ export const Viewport3D: React.FC = () => {
         state.activeTool === 'add-support' ||
         state.activeTool === 'add-micro-support'
       ) {
-        const hits = raycaster.intersectObjects(pickablesRef.current.models, false);
+        const clipY = clipYRef.current;
+        const hits = raycaster
+          .intersectObjects(pickablesRef.current.models, false)
+          .filter((h) => clipY === null || h.point.y <= clipY + 0.05);
         if (hits.length > 0) {
           const hit = hits[0];
           const modelId = hit.object.userData.modelId as string;
@@ -385,7 +395,10 @@ export const Viewport3D: React.FC = () => {
       }
 
       if (state.activeTool === 'delete-support') {
-        const hits = raycaster.intersectObjects(pickablesRef.current.supports, false);
+        const clipY = clipYRef.current;
+        const hits = raycaster
+          .intersectObjects(pickablesRef.current.supports, false)
+          .filter((h) => clipY === null || h.point.y <= clipY + 0.05);
         if (hits.length > 0) {
           const sid = hits[0].object.userData.supportId as string | undefined;
           if (sid) state.deleteSupportById(sid);
@@ -433,6 +446,19 @@ export const Viewport3D: React.FC = () => {
     const animate = () => {
       animId = requestAnimationFrame(animate);
       orbit.update();
+
+      // Auto-hide build plate floor & grid when looking from below (low angles)
+      const showPlateFromAbove = camera.position.y >= 1.0;
+      const cg = contentGroupRef.current;
+      if (cg) {
+        cg.traverse((obj) => {
+          const k = obj.userData?.kind;
+          if (k === 'plate-floor' || k === 'plate-grid') {
+            obj.visible = showPlateFromAbove;
+          }
+        });
+      }
+
       renderer.render(scene, camera);
     };
     animate();
@@ -510,6 +536,7 @@ export const Viewport3D: React.FC = () => {
         (clippingPercent / 100) * (maxModelY + 2)
       );
     }
+    clipYRef.current = clippingPlane ? clippingPlane.constant : null;
 
     platesToRender.forEach((plate, idx) => {
       const offsetX = viewMode === 'overview' ? idx * gap - totalW / 2 : 0;

@@ -38,13 +38,13 @@ export function buildPlateStageGroup(
   const D = printer.depthMm;
   const H = printer.heightMm;
 
-  // Build plate surface
+  // Build plate surface (FrontSide only so it automatically vanishes when looking from underneath!)
   const plateGeo = new THREE.PlaneGeometry(W, D);
   const plateMat = new THREE.MeshStandardMaterial({
     color: isActive ? '#182032' : '#131926',
     roughness: 0.85,
     metalness: 0.15,
-    side: THREE.DoubleSide,
+    side: THREE.FrontSide,
   });
   const plateFloor = new THREE.Mesh(plateGeo, plateMat);
   plateFloor.rotation.x = -Math.PI / 2;
@@ -52,7 +52,7 @@ export function buildPlateStageGroup(
   plateFloor.userData = { kind: 'plate-floor', plateId: plate.id };
   group.add(plateFloor);
 
-  // 10mm Grid lines on build plate
+  // 10mm Grid lines on build plate (hidden automatically when camera looks from below)
   const gridPoints: number[] = [];
   const halfW = W / 2;
   const halfD = D / 2;
@@ -68,6 +68,7 @@ export function buildPlateStageGroup(
     gridGeo,
     new THREE.LineBasicMaterial({ color: isActive ? '#2c3a57' : '#20293d' })
   );
+  gridLines.userData = { kind: 'plate-grid', plateId: plate.id };
   group.add(gridLines);
 
   // Glowing plate perimeter border
@@ -267,26 +268,49 @@ export function buildPlateStageGroup(
   const selectedSet = new Set(selectedSupportIds);
   const trunkMap = new Map(plate.trunks.map((t) => [t.id, t]));
 
+  const supportClipProps = clippingPlane
+    ? { clippingPlanes: [clippingPlane], clipShadows: true, side: THREE.DoubleSide }
+    : {};
+
   const trunkMatNormal = new THREE.MeshStandardMaterial({
     color: '#10b981',
     roughness: 0.45,
     metalness: 0.1,
+    ...supportClipProps,
   });
   const trunkMatSelected = new THREE.MeshStandardMaterial({
     color: '#facc15',
     roughness: 0.35,
     emissive: '#ca8a04',
     emissiveIntensity: 0.35,
+    ...supportClipProps,
   });
-  const tipMatIsland = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.4 });
-  const tipMatNormal = new THREE.MeshStandardMaterial({ color: '#34d399', roughness: 0.45 });
+  const tipMatIsland = new THREE.MeshStandardMaterial({
+    color: '#f97316',
+    roughness: 0.4,
+    ...supportClipProps,
+  });
+  const tipMatNormal = new THREE.MeshStandardMaterial({
+    color: '#34d399',
+    roughness: 0.45,
+    ...supportClipProps,
+  });
   const braceMat = new THREE.MeshStandardMaterial({
     color: '#06b6d4',
     roughness: 0.4,
     metalness: 0.15,
+    ...supportClipProps,
   });
-  const baseMat = new THREE.MeshStandardMaterial({ color: '#0f766e', roughness: 0.55 });
-  const miniMat = new THREE.MeshStandardMaterial({ color: '#a3e635', roughness: 0.4 });
+  const baseMat = new THREE.MeshStandardMaterial({
+    color: '#0f766e',
+    roughness: 0.55,
+    ...supportClipProps,
+  });
+  const miniMat = new THREE.MeshStandardMaterial({
+    color: '#a3e635',
+    roughness: 0.4,
+    ...supportClipProps,
+  });
 
   if (plate.unifiedRaft && plate.trunks.length > 0) {
     const raftGeo = buildUnifiedRaftGeometry(plate.trunks, plate.raftThicknessMm || 0.9);
