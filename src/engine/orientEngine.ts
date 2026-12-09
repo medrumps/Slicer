@@ -93,6 +93,49 @@ export function findOptimalOrientation(
   comY /= totalArea;
   comZ /= totalArea;
 
+  // Detect if the model has a significant flat base (e.g. miniature round/square pedestal or flat cut joint).
+  // Quantize triangle normals to ~10° buckets and find the largest planar cluster facing outward from the COM.
+  const normalBuckets = new Map<string, { nx: number; ny: number; nz: number; area: number; cx: number; cy: number; cz: number }>();
+  for (let i = 0; i < tris.length; i++) {
+    const tr = tris[i];
+    const kx = Math.round(tr.nx * 5);
+    const ky = Math.round(tr.ny * 5);
+    const kz = Math.round(tr.nz * 5);
+    const key = `${kx},${ky},${kz}`;
+    let b = normalBuckets.get(key);
+    if (!b) {
+      b = { nx: 0, ny: 0, nz: 0, area: 0, cx: 0, cy: 0, cz: 0 };
+      normalBuckets.set(key, b);
+    }
+    b.nx += tr.nx * tr.area;
+    b.ny += tr.ny * tr.area;
+    b.nz += tr.nz * tr.area;
+    b.cx += tr.cx * tr.area;
+    b.cy += tr.cy * tr.area;
+    b.cz += tr.cz * tr.area;
+    b.area += tr.area;
+  }
+
+  let flatBaseNormal: THREE.Vector3 | null = null;
+  let bestFlatArea = 0;
+  for (const b of normalBuckets.values()) {
+    if (b.area < totalArea * 0.045) continue; // At least 4.5% of total surface area
+    const avgN = new THREE.Vector3(b.nx, b.ny, b.nz);
+    const coherence = avgN.length() / b.area; // ~1.0 means genuinely flat plane!
+    if (coherence < 0.94) continue;
+    avgN.normalize();
+    // Must lie on the exterior of the model (outward from COM)
+    const toPlane = new THREE.Vector3(
+      b.cx / b.area - comX,
+      b.cy / b.area - comY,
+      b.cz / b.area - comZ
+    );
+    if (toPlane.dot(avgN) > 0 && b.area > bestFlatArea) {
+      bestFlatArea = b.area;
+      flatBaseNormal = avgN;
+    }
+  }
+
   const criticalCos = -Math.cos((overhangAngleDeg * Math.PI) / 180);
 
   const scoreOrientation = (rx: number, ry: number, rz: number) => {
@@ -136,6 +179,7 @@ export function findOptimalOrientation(
 
     let bottomArea = 0;
     let topArea = 0;
+    let upwardTopFlatArea = 0;
 
     for (let i = 0; i < tris.length; i++) {
       const tr = tris[i];
@@ -148,6 +192,10 @@ export function findOptimalOrientation(
       if (relH >= 0.72) topArea += tr.area;
 
       const rny = e[1] * tr.nx + e[5] * tr.ny + e[9] * tr.nz;
+      if (rny > 0.88 && relH >= 0.65) {
+        // Giant flat face sitting at the TOP facing UP = upside-down pedestal!
+        upwardTopFlatArea += tr.area * (1 + relH * 2);
+      }
       if (rny <= criticalCos) {
         const oh = tr.area * (1 + Math.abs(rny) * 0.5);
         overhangArea += oh;
@@ -226,6 +274,22 @@ export function findOptimalOrientation(
     const isInverted = Math.abs(rx) > (100 * Math.PI) / 180;
     const inversionThreshold = isInverted ? totalArea * 0.28 + 350 : 0;
 
+    // Hard physics guard when a flat base/pedestal is detected:
+    // The base MUST stay at the bottom (ideally tilted 25°–50°, i.e. rotBaseNy in [-0.90, -0.60]),
+    // NEVER flipped upside-down pointing upward!
+    let baseOrientationPenalty = upwardTopFlatArea * 4.5;
+    if (flatBaseNormal) {
+      const rotBaseNy =
+        e[1] * flatBaseNormal.x + e[5] * flatBaseNormal.y + e[9] * flatBaseNormal.z;
+      if (rotBaseNy > -0.25) {
+        // Base is sideways or upside-down at the top -> strictly forbidden!
+        baseOrientationPenalty += 50000 + (rotBaseNy + 0.25) * 40000;
+      } else if (rotBaseNy < -0.95) {
+        // Base is completely flat parallel to LCD (0° tilt) -> mild nudge to tilt 25°–45° for lower peel force
+        baseOrientationPenalty += bestFlatArea * 0.8;
+      }
+    }
+
     const cost =
       highOverhangCost * 1.15 +
       detailOverhangPenalty * 2.0 +
@@ -234,6 +298,7 @@ export function findOptimalOrientation(
       flatPeelArea * 1.8 +
       comRatio * totalArea * 0.45 +
       topHeavyPenalty +
+      baseOrientationPenalty +
       sizeY * 0.8 +
       inversionThreshold +
       boundsPenalty;
