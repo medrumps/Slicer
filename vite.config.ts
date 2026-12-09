@@ -8,6 +8,7 @@ const FALLEN_ANGEL_DIR =
   'C:/Program Files/Maxon ZBrush 2026/Lightbox/Projects/FallenAngel/PrintParts_250mm_LD002H';
 
 export default defineConfig({
+  base: './',
   plugins: [
     react(),
     tailwindcss(),

@@ -2,7 +2,7 @@
 
 > Slicer web 100% local, open-source e acelerado por GPU (WebGL), criado para eliminar paywalls de recursos essenciais na preparação de impressões 3D em resina — com workflow **multi-placas**, **suportes inteligentes econômicos**, **vazamento de peças (hollowing)**, **furos de drenagem** e **exportação nativa `.ctb`**.
 
-**Versão Online:** [https://resinflow-slicer.netlify.app](https://resinflow-slicer.netlify.app)
+**Versão Online (Gratuita):** [https://medrumps.github.io/Slicer/](https://medrumps.github.io/Slicer/)
 
 [![Deploy to Netlify](https://www.netlify.com/img/deploy/button.svg)](https://app.netlify.com/start/deploy?repository=https://github.com/medrumps/Slicer)
 
