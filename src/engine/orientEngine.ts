@@ -108,6 +108,7 @@ export function findOptimalOrientation(
       maxZ = -Infinity;
 
     let overhangArea = 0;
+    let highOverhangCost = 0;
     let detailOverhangPenalty = 0;
     let upperDetailOverhangPenalty = 0;
     let flatPeelArea = 0;
@@ -115,27 +116,48 @@ export function findOptimalOrientation(
     // Coarse 5mm XZ grid to count scattered downward-facing local minima (islands like feather tips & fingers!)
     const cellLowest = new Map<string, number>();
 
+    // First pass: bounding box so we know exact normalized height (0 = bottom on plate, 1 = top)
     for (let i = 0; i < tris.length; i++) {
       const tr = tris[i];
       const wx = e[0] * tr.cx + e[4] * tr.cy + e[8] * tr.cz;
       const wy = e[1] * tr.cx + e[5] * tr.cy + e[9] * tr.cz;
       const wz = e[2] * tr.cx + e[6] * tr.cy + e[10] * tr.cz;
-
       if (wx < minX) minX = wx;
       if (wx > maxX) maxX = wx;
       if (wy < minY) minY = wy;
       if (wy > maxY) maxY = wy;
       if (wz < minZ) minZ = wz;
       if (wz > maxZ) maxZ = wz;
+    }
+
+    const sizeX = maxX - minX;
+    const sizeY = Math.max(1, maxY - minY);
+    const sizeZ = maxZ - minZ;
+
+    let bottomArea = 0;
+    let topArea = 0;
+
+    for (let i = 0; i < tris.length; i++) {
+      const tr = tris[i];
+      const wx = e[0] * tr.cx + e[4] * tr.cy + e[8] * tr.cz;
+      const wy = e[1] * tr.cx + e[5] * tr.cy + e[9] * tr.cz;
+      const wz = e[2] * tr.cx + e[6] * tr.cy + e[10] * tr.cz;
+      const relH = (wy - minY) / sizeY; // 0 = bottom, 1 = top
+
+      if (relH <= 0.22) bottomArea += tr.area;
+      if (relH >= 0.72) topArea += tr.area;
 
       const rny = e[1] * tr.nx + e[5] * tr.ny + e[9] * tr.nz;
       if (rny <= criticalCos) {
-        overhangArea += tr.area * (1 + Math.abs(rny) * 0.5);
-        // Strongly protect high-detail sculpted areas (faces, hood rims, fingers, feathers) from facing down!
+        const oh = tr.area * (1 + Math.abs(rny) * 0.5);
+        overhangArea += oh;
+        // Overhangs high above the plate require tall, wobbly, resin-wasting supports (e.g. an upside-down base!)
+        highOverhangCost += oh * (1 + relH * 2.4);
+
+        // Strongly protect high-detail sculpted areas (faces, crowns, fingers, feathers) from facing down!
         const detCost = tr.area * tr.detailWeight * (1 + Math.abs(rny));
         detailOverhangPenalty += detCost;
-        // Overhangs high up on the model (like hood rims over eyes or chins over chests) force ugly long/mini supports!
-        if (wy > 0) {
+        if (relH > 0.45) {
           upperDetailOverhangPenalty += detCost * 1.4;
         }
 
@@ -146,13 +168,10 @@ export function findOptimalOrientation(
         }
       }
       if (rny < -0.95) {
-        flatPeelArea += tr.area;
+        // Flat faces parallel to the LCD create high peel force (especially bad if also high in the air!)
+        flatPeelArea += tr.area * (1 + relH * 1.5);
       }
     }
-
-    const sizeX = maxX - minX;
-    const sizeY = Math.max(1, maxY - minY);
-    const sizeZ = maxZ - minZ;
 
     // Count local minima cells (tips pointing downward: fingers, feather tips, chin, hair strands)
     let downwardIslandCount = 0;
@@ -169,12 +188,16 @@ export function findOptimalOrientation(
       if (isLocalMin) downwardIslandCount++;
     }
 
-    // Center-of-mass relative height (0 = heavy bulk at bottom, 1 = heavy bulk at top -> prefer bulk DOWN!)
+    // Center-of-mass relative height (0 = heavy bulk/base at bottom, 1 = heavy bulk at top -> MUST keep bulk DOWN!)
     const rotComY = e[1] * comX + e[5] * comY + e[9] * comZ;
-    const comRatio = (rotComY - minY) / sizeY; // lower is better (bulk at bottom, fine tips pointing up!)
+    const comRatio = (rotComY - minY) / sizeY;
 
-    // Printer build-volume fit penalty (allow up to width-2 / depth-2 so 40°-45° tilted busts fit!)
-    // Also test if rotating 90° around Y (swapping sizeX <-> sizeZ) makes it fit cleanly!
+    // Inverted-pyramid penalty: prevents balancing a miniature on 2-3 tiny sword/crown tips with a heavy base on top!
+    const topHeavyPenalty =
+      (comRatio > 0.48 ? (comRatio - 0.48) * totalArea * 2.2 : 0) +
+      (topArea > bottomArea * 1.4 ? (topArea - bottomArea * 1.4) * 1.35 : 0);
+
+    // Printer build-volume fit penalty (allow up to width-2 / depth-2 so 35°-45° tilted busts fit!)
     let boundsPenalty = 0;
     let needsYaw90 = false;
     if (printer) {
@@ -193,26 +216,25 @@ export function findOptimalOrientation(
       } else {
         boundsPenalty = penNormal * 600;
       }
-      // Strongly prefer aligning the longer horizontal axis along the wider printer axis (X=130mm)
       if (!needsYaw90 && printer.widthMm > printer.depthMm && sizeZ > sizeX + 4 && sizeZ <= maxW && sizeX <= maxD) {
         needsYaw90 = true;
       }
     }
 
-    // Mild inversion penalty: only flip a piece 180° upside-down when it genuinely eliminates
-    // many scattered downward tips (like feather tips on wings or downward fingers on arms),
-    // rather than flipping an upright bust/torso onto its head!
+    // Scale-proportional inversion penalty: never flip a miniature upside-down on its head/sword/crown;
+    // only allow 180° flip on standalone top-heavy limbs/wings where flipping actually lowers the center of mass!
     const isInverted = Math.abs(rx) > (100 * Math.PI) / 180;
-    const inversionThreshold = isInverted ? 220 : 0;
+    const inversionThreshold = isInverted ? totalArea * 0.28 + 350 : 0;
 
     const cost =
-      overhangArea * 1.1 +
-      detailOverhangPenalty * 2.1 + // Protects faces, fingers, feathers!
-      upperDetailOverhangPenalty * 1.5 + // Penalizes hood-over-face / chin-over-chest overhangs!
-      downwardIslandCount * 58.0 + // Huge incentive to point feathers & fingers UPWARD!
-      flatPeelArea * 1.6 +
-      comRatio * totalArea * 0.14 +
-      sizeY * 0.6 +
+      highOverhangCost * 1.15 +
+      detailOverhangPenalty * 2.0 +
+      upperDetailOverhangPenalty * 1.4 +
+      downwardIslandCount * 42.0 +
+      flatPeelArea * 1.8 +
+      comRatio * totalArea * 0.45 +
+      topHeavyPenalty +
+      sizeY * 0.8 +
       inversionThreshold +
       boundsPenalty;
 
