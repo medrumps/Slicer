@@ -308,37 +308,35 @@ export function findOptimalOrientation(
 
   const baseline = scoreOrientation(model.rotation[0], model.rotation[1], model.rotation[2]);
 
-  // Comprehensive candidate set:
-  // Includes upright tilts (tilting back/forward/sideways 25°..55° so faces point UP!)
-  // AND 180° inverted + tilted orientations (so wings & arms with downward feathers/fingers flip UPWARD!)
+  // Upright & tilted candidate set (NEVER flips a model 180° upside-down onto its head/crown/sword!).
+  // Tests fine upright tilts (0°, ±15°, ±25°, ±35°, ±45°, ±55°) across multiple Y-yaws (0°, 45°, 90°)
+  // so wide miniatures align along the wider printer X-axis and tilt cleanly without exceeding plate depth.
   const candidates: [number, number, number][] = [];
   const d2r = (d: number) => (d * Math.PI) / 180;
   const keepY = model.rotation[1];
 
-  // Upright & tilted orientations
-  for (const dx of [-55, -40, -30, -20, 0, 20, 30, 40, 55]) {
-    for (const dz of [-45, -25, 0, 25, 45]) {
+  const tiltAngles = [-55, -45, -35, -25, -15, 0, 15, 25, 35, 45, 55];
+  const sideAngles = [-45, -30, -15, 0, 15, 30, 45];
+  for (const dx of tiltAngles) {
+    for (const dz of sideAngles) {
+      // Skip extreme combined diagonal tilts > 62° from upright
+      if (Math.hypot(dx, dz) > 62) continue;
       candidates.push([d2r(dx), keepY, d2r(dz)]);
     }
   }
-  // Inverted (180° flip) & tilted orientations (crucial for wings & arms!)
-  for (const dx of [135, 150, 165, 180, -165, -150, -135]) {
-    for (const dz of [-35, -18, 0, 18, 35]) {
+
+  // Only consider 90° lay-flat orientations if the model is too tall to fit vertically in the printer!
+  if (printer && baseline.height > printer.heightMm - 8) {
+    for (const [dx, dz] of [
+      [90, 0],
+      [-90, 0],
+      [0, 90],
+      [0, -90],
+      [90, 25],
+      [-90, 25],
+    ]) {
       candidates.push([d2r(dx), keepY, d2r(dz)]);
     }
-  }
-  // 90° side-lay orientations (great for wide bases like skirt base!)
-  for (const [dx, dz] of [
-    [90, 0],
-    [-90, 0],
-    [0, 90],
-    [0, -90],
-    [90, 30],
-    [90, -30],
-    [-90, 30],
-    [-90, -30],
-  ]) {
-    candidates.push([d2r(dx), keepY, d2r(dz)]);
   }
 
   let bestRx = model.rotation[0];
