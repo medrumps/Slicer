@@ -1077,6 +1077,117 @@ export function createManualSupport(
 }
 
 /**
+ * Creates an ultra-fine manual Micro-Support (0.20mm tip / 0.48mm shaft) prioritizing
+ * tight part-to-part anchoring (0.35mm..28mm crevices like helmet visor -> gauntlet),
+ * falling back to a slim collision-free plate trunk only when there is open air below.
+ */
+export function createManualMicroSupport(
+  modelId: string,
+  contactPoint: Vec3,
+  contactNormal: Vec3,
+  settings: SupportSettings,
+  plateModels: ModelInstance[] = []
+): { support: SupportItem; trunk: SupportTrunk | null } | null {
+  const supId = nextId('sup');
+  const tipRadius = Math.min(0.11, Math.max(0.08, (settings.tipDiameterMm / 2) * 0.58)); // ~0.20mm diameter
+  const branchRadius = Math.min(0.26, Math.max(0.2, (settings.shaftDiameterMm / 2) * 0.46)); // ~0.48mm diameter
+
+  const bvhs: MeshBVH[] = [];
+  for (const m of plateModels) {
+    const built = buildWorldMeshWithBVH(m, false);
+    if (built) bvhs.push(built.bvh);
+  }
+
+  const cPt = new THREE.Vector3(...contactPoint);
+  const cNorm = new THREE.Vector3(...contactNormal).normalize();
+
+  // 1. Try part-to-part anchor directly below (or slightly angled within ±18°) for tight crevices!
+  const candidateDirs = [
+    new THREE.Vector3(0, -1, 0),
+    new THREE.Vector3(cNorm.x * 0.25, -1, cNorm.z * 0.25).normalize(),
+    new THREE.Vector3(0.25, -1, 0).normalize(),
+    new THREE.Vector3(-0.25, -1, 0).normalize(),
+    new THREE.Vector3(0, -1, 0.25).normalize(),
+    new THREE.Vector3(0, -1, -0.25).normalize(),
+  ];
+
+  let bestAnchor: THREE.Vector3 | null = null;
+  let bestDist = Infinity;
+
+  for (const dir of candidateDirs) {
+    const ray = new THREE.Ray(cPt.clone().addScaledVector(dir, 0.14), dir);
+    for (const bvh of bvhs) {
+      const hit = bvh.raycastFirst(ray, THREE.DoubleSide);
+      if (hit && hit.distance >= 0.35 && hit.distance <= 28.0 && hit.distance < bestDist) {
+        bestDist = hit.distance;
+        bestAnchor = hit.point.clone();
+      }
+    }
+    if (bestAnchor && bestDist < 12.0) break;
+  }
+
+  if (bestAnchor && bestAnchor.y > 0.3) {
+    const segLen = cPt.distanceTo(bestAnchor);
+    const neckFrac = Math.min(0.45, Math.max(0.22, 1.0 / Math.max(0.5, segLen)));
+    const tipEndVec = cPt.clone().lerp(bestAnchor, neckFrac);
+    const support: SupportItem = {
+      id: supId,
+      modelId,
+      contactPoint,
+      contactNormal,
+      tipEndPoint: [tipEndVec.x, tipEndVec.y, tipEndVec.z],
+      trunkId: 'mini',
+      isIsland: false,
+      isMiniSupport: true,
+      miniAnchorPoint: [bestAnchor.x, bestAnchor.y, bestAnchor.z],
+      loadClass: 'light',
+      tipRadius,
+      branchRadius,
+    };
+    return { support, trunk: null };
+  }
+
+  // 2. Open air all the way down: create a slim collision-free micro-trunk to the plate
+  const tipLen = Math.min(1.8, Math.max(0.5, cPt.y * 0.3));
+  const tipEndVec = new THREE.Vector3(
+    cPt.x + cNorm.x * 0.2,
+    Math.max(settings.baseHeightMm + 0.3, cPt.y - tipLen),
+    cPt.z + cNorm.z * 0.2
+  );
+  const slimTrunkR = Math.max(0.28, branchRadius * 1.25);
+  const base =
+    bvhs.length > 0
+      ? findCollisionFreeBase(tipEndVec, settings.baseHeightMm, slimTrunkR, bvhs, 10)
+      : new THREE.Vector3(tipEndVec.x, settings.baseHeightMm, tipEndVec.z);
+
+  if (!base) return null;
+
+  const trunkId = nextId('trk');
+  const trunk: SupportTrunk = {
+    id: trunkId,
+    topPoint: [tipEndVec.x, tipEndVec.y, tipEndVec.z],
+    basePoint: [base.x, 0, base.z],
+    radius: slimTrunkR,
+    baseRadius: Math.max(1.2, settings.baseDiameterMm * 0.38),
+    baseHeight: settings.baseHeightMm,
+    supportIds: [supId],
+  };
+  const support: SupportItem = {
+    id: supId,
+    modelId,
+    contactPoint,
+    contactNormal,
+    tipEndPoint: [tipEndVec.x, tipEndVec.y, tipEndVec.z],
+    trunkId,
+    isIsland: false,
+    loadClass: 'light',
+    tipRadius,
+    branchRadius,
+  };
+  return { support, trunk };
+}
+
+/**
  * Manually fuses multiple selected supports into a single shared tree trunk.
  */
 export function fuseSupportsIntoOneTrunk(

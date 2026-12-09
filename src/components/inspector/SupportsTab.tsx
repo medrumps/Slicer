@@ -8,6 +8,7 @@ import {
   Wand2,
   PlusCircle,
   MinusCircle,
+  Pin,
 } from 'lucide-react';
 import { useSlicerStore } from '../../store/useSlicerStore';
 import { ModelInstance, Plate, SupportStyle } from '../../types/slicer';
@@ -335,6 +336,23 @@ export const SupportsTab: React.FC<SupportsTabProps> = ({ activePlate }) => {
             {activeTool === 'delete-support' ? 'Deletando...' : 'Deletar (X)'}
           </button>
         </div>
+
+        <button
+          onClick={() =>
+            setActiveTool(activeTool === 'add-micro-support' ? 'select' : 'add-micro-support')
+          }
+          className={`w-full py-2 px-2 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 border transition cursor-pointer ${
+            activeTool === 'add-micro-support'
+              ? 'bg-lime-400 text-slate-950 border-lime-300 shadow-sm shadow-lime-400/30'
+              : 'bg-lime-500/15 hover:bg-lime-500/25 text-lime-200 border-lime-400/40'
+          }`}
+          title="Adiciona um micro-suporte ultra-fino (Ø 0,20mm) peça-para-peça ideal para fendas apertadas e detalhes finos (Tecla M)"
+        >
+          <Pin className="w-3.5 h-3.5" />
+          {activeTool === 'add-micro-support'
+            ? 'Clique no mini-overhang...'
+            : 'Micro-Suporte Peça-p/-Peça (M)'}
+        </button>
 
         <p className="text-[11px] text-slate-400 leading-relaxed">
           Ative <strong>Adicionar</strong> ou <strong>Deletar</strong> para editar suportes um a um

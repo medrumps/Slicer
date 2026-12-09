@@ -233,6 +233,7 @@ export const Viewport3D: React.FC = () => {
       if (
         state.viewMode !== 'single' ||
         (state.activeTool !== 'add-support' &&
+          state.activeTool !== 'add-micro-support' &&
           state.activeTool !== 'delete-support' &&
           state.activeTool !== 'paint-split')
       ) {
@@ -268,14 +269,25 @@ export const Viewport3D: React.FC = () => {
 
       paintBrushSphere.visible = false;
 
-      if (state.activeTool === 'add-support') {
+      if (state.activeTool === 'add-support' || state.activeTool === 'add-micro-support') {
         deleteRing.visible = false;
         const hits = raycaster.intersectObjects(pickablesRef.current.models, false);
         if (hits.length > 0) {
           const pt = hits[0].point;
+          const ghostColor = state.activeTool === 'add-micro-support' ? '#a3e635' : '#34d399';
+          (ghostTip.material as THREE.MeshBasicMaterial).color.set(ghostColor);
+          (ghostLine.material as THREE.LineBasicMaterial).color.set(ghostColor);
           ghostGroup.visible = true;
           ghostTip.position.copy(pt);
-          ghostLineGeo.setFromPoints([pt, new THREE.Vector3(pt.x, 0.1, pt.z)]);
+          ghostLineGeo.setFromPoints([
+            pt,
+            new THREE.Vector3(
+              pt.x,
+              state.activeTool === 'add-micro-support' ? Math.max(0.1, pt.y - 6) : 0.1,
+              pt.z
+            ),
+          ]);
+          ghostBaseRing.visible = state.activeTool === 'add-support';
           ghostBaseRing.position.set(pt.x, 0.15, pt.z);
         } else {
           ghostGroup.visible = false;
@@ -348,7 +360,11 @@ export const Viewport3D: React.FC = () => {
         return;
       }
 
-      if (state.activeTool === 'add-hole' || state.activeTool === 'add-support') {
+      if (
+        state.activeTool === 'add-hole' ||
+        state.activeTool === 'add-support' ||
+        state.activeTool === 'add-micro-support'
+      ) {
         const hits = raycaster.intersectObjects(pickablesRef.current.models, false);
         if (hits.length > 0) {
           const hit = hits[0];
@@ -359,6 +375,8 @@ export const Viewport3D: React.FC = () => {
             : new THREE.Vector3(0, -1, 0);
           if (state.activeTool === 'add-hole') {
             state.addDrainHoleAt(modelId, pt, [normVec.x, normVec.y, normVec.z]);
+          } else if (state.activeTool === 'add-micro-support') {
+            state.addManualMicroSupportAt(modelId, pt, [normVec.x, normVec.y, normVec.z]);
           } else {
             state.addManualSupportAt(modelId, pt, [normVec.x, normVec.y, normVec.z]);
           }

@@ -360,6 +360,7 @@ export interface SlicerState {
   generateSupportsAllPlates: () => void;
   clearSupportsActivePlate: () => void;
   addManualSupportAt: (modelId: string, point: Vec3, normal: Vec3) => void;
+  addManualMicroSupportAt: (modelId: string, point: Vec3, normal: Vec3) => void;
   addSupportsAtWorldPoints: (points: Vec3[]) => void;
   deleteSupportById: (supportId: string) => void;
   fuseSelectedSupports: () => void;

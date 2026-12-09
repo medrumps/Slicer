@@ -8,6 +8,7 @@ import {
   MinusCircle,
   CircleDot,
   Paintbrush,
+  Pin,
 } from 'lucide-react';
 import { useSlicerStore } from '../store/useSlicerStore';
 import { ActiveTool } from '../types/slicer';
@@ -114,6 +115,17 @@ export const LeftToolbar: React.FC = () => {
         active={activeTool === 'add-support'}
         accent="emerald"
         onClick={() => setTool(activeTool === 'add-support' ? 'select' : 'add-support')}
+      />
+      <ToolBtn
+        icon={<Pin className="w-4 h-4" />}
+        shortLabel="Micro"
+        tooltip="Adicionar Micro-Suporte Ultra-Fino Peça-para-Peça (Ø 0.20mm)"
+        shortcut="M"
+        active={activeTool === 'add-micro-support'}
+        accent="emerald"
+        onClick={() =>
+          setTool(activeTool === 'add-micro-support' ? 'select' : 'add-micro-support')
+        }
       />
       <ToolBtn
         icon={<MinusCircle className="w-4 h-4" />}

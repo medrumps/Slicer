@@ -274,6 +274,11 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
           Clique na superfície do modelo para adicionar suporte manual
         </div>
       )}
+      {!assemblyPreview && activeTool === 'add-micro-support' && (
+        <div className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-full bg-lime-500/20 border border-lime-400/50 text-lime-200 text-xs font-medium backdrop-blur">
+          Clique no mini-overhang para adicionar Micro-Suporte ultra-fino (Ø 0.20mm peça-para-peça)
+        </div>
+      )}
       {!assemblyPreview && activeTool === 'delete-support' && (
         <div className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-full bg-rose-500/20 border border-rose-400/50 text-rose-200 text-xs font-medium backdrop-blur">
           Clique em um suporte para removê-lo

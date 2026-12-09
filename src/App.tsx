@@ -43,6 +43,10 @@ export const App: React.FC = () => {
       else if (k === 'r') state.setActiveTool('scale');
       else if (k === 'a')
         state.setActiveTool(state.activeTool === 'add-support' ? 'select' : 'add-support');
+      else if (k === 'm')
+        state.setActiveTool(
+          state.activeTool === 'add-micro-support' ? 'select' : 'add-micro-support'
+        );
       else if (k === 'x')
         state.setActiveTool(state.activeTool === 'delete-support' ? 'select' : 'delete-support');
       else if (k === 'p')

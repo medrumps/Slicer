@@ -271,6 +271,7 @@ export type ActiveTool =
   | 'rotate'
   | 'scale'
   | 'add-support'
+  | 'add-micro-support'
   | 'delete-support'
   | 'add-hole'
   | 'paint-split';

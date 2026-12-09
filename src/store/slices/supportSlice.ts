@@ -3,6 +3,7 @@ import { Vec3 } from '../../types/slicer';
 import {
   computeSupportStats,
   connectSupportsManually,
+  createManualMicroSupport,
   createManualSupport,
   fuseSupportsIntoOneTrunk,
   generateSmartSupportsForPlate,
@@ -26,6 +27,7 @@ export const createSupportSlice: StateCreator<
     | 'generateSupportsAllPlates'
     | 'clearSupportsActivePlate'
     | 'addManualSupportAt'
+    | 'addManualMicroSupportAt'
     | 'addSupportsAtWorldPoints'
     | 'deleteSupportById'
     | 'fuseSelectedSupports'
@@ -161,6 +163,49 @@ export const createSupportSlice: StateCreator<
         statusMessage: support.isMiniSupport
           ? 'Mini-suporte manual (peça-para-peça) adicionado sem colisão (Ctrl+Z para desfazer)'
           : 'Suporte manual adicionado sem colisão (Ctrl+Z para desfazer)',
+      };
+    }),
+
+  addManualMicroSupportAt: (modelId, point, normal) =>
+    set((s) => {
+      const activePlate = s.plates.find((p) => p.id === s.activePlateId);
+      if (!activePlate) return s;
+
+      const created = createManualMicroSupport(
+        modelId,
+        point,
+        normal,
+        s.supportSettings,
+        activePlate.models
+      );
+      if (!created) {
+        return {
+          statusMessage: 'Sem apoio livre abaixo desse ponto para o micro-suporte',
+        };
+      }
+
+      const snap: HistorySnapshot = {
+        plates: clonePlatesForHistory(s.plates),
+        activePlateId: s.activePlateId,
+      };
+      const { support, trunk } = created;
+      return {
+        plates: s.plates.map((p) => {
+          if (p.id !== s.activePlateId) return p;
+          const supports = [...p.supports, support];
+          const trunks = trunk ? [...p.trunks, trunk] : p.trunks;
+          return {
+            ...p,
+            supports,
+            trunks,
+            supportStats: computeSupportStats(supports, trunks, p.braces, s.supportSettings),
+          };
+        }),
+        historyPast: [...s.historyPast, snap].slice(-30),
+        historyFuture: [],
+        statusMessage: support.isMiniSupport
+          ? 'Micro-suporte ultra-fino (peça-para-peça) adicionado (Ctrl+Z para desfazer)'
+          : 'Micro-suporte fino adicionado até a placa (Ctrl+Z para desfazer)',
       };
     }),
 
