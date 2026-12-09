@@ -304,12 +304,39 @@ export function generateSmartSupportsForPlate(
     const triNormal = new THREE.Vector3();
     const centroid = new THREE.Vector3();
 
-    // 1. True 3D grid-based Island (Local Y-Minima) detection scanning 100% of triangles (no stride!)
-    // Using 3D cells (1.6mm XZ × 4.0mm Y bands) so upper islands (like sword crossguards, chins, fingers)
-    // are NEVER overwritten by lower geometry (like the pedestal base or cape) directly underneath!
-    const cellXZ = 1.6;
-    const cellY = 4.0;
-    const lowestInCell3D = new Map<string, { point: THREE.Vector3; normal: THREE.Vector3 }>();
+    // 1. Exact Topological Local Y-Minimum Island Detection (Edge-Adjacency, 100% of triangles!)
+    // A vertex V is a TRUE island if NO mesh-connected neighbor vertex has lower Y —
+    // even when an UNCONNECTED limb (like a sword hilt/hand/cape) sits 1.5mm away across open air!
+    const vMap = new Map<string, number>();
+    const vPosX: number[] = [];
+    const vPosY: number[] = [];
+    const vPosZ: number[] = [];
+    const vNormX: number[] = [];
+    const vNormY: number[] = [];
+    const vNormZ: number[] = [];
+    const hasLowerNb: number[] = [];
+
+    const getOrAddVert = (v: THREE.Vector3, n: THREE.Vector3): number => {
+      // Quantize to 0.05mm so shared triangle vertices weld cleanly
+      const key = `${Math.round(v.x * 20)},${Math.round(v.y * 20)},${Math.round(v.z * 20)}`;
+      let id = vMap.get(key);
+      if (id === undefined) {
+        id = vPosX.length;
+        vMap.set(key, id);
+        vPosX.push(v.x);
+        vPosY.push(v.y);
+        vPosZ.push(v.z);
+        vNormX.push(n.x);
+        vNormY.push(n.y);
+        vNormZ.push(n.z);
+        hasLowerNb.push(0);
+      } else if (n.y < vNormY[id]) {
+        vNormX[id] = n.x;
+        vNormY[id] = n.y;
+        vNormZ[id] = n.z;
+      }
+      return id;
+    };
 
     const triCount = Math.floor(pos.count / 3);
     const overhangStride = triCount > 100_000 ? Math.max(1, Math.floor(triCount / 85_000)) : 1;
@@ -324,19 +351,27 @@ export function generateSmartSupportsForPlate(
       e2.subVectors(v2, v0);
       triNormal.crossVectors(e1, e2);
       const area = triNormal.length() * 0.5;
-      if (area < 0.0002) continue;
+      if (area < 0.0001) continue;
       triNormal.normalize();
 
-      // Track lowest downward-facing vertex per 3D cell (100% of triangles — catches sharp sword hooks & tips!)
-      if (settings.protectIslands && triNormal.y < -0.08) {
-        for (const v of [v0, v1, v2]) {
-          if (v.y < 0.45) continue;
-          const key = `${Math.floor(v.x / cellXZ)},${Math.floor(v.y / cellY)},${Math.floor(v.z / cellXZ)}`;
-          const prev = lowestInCell3D.get(key);
-          if (!prev || v.y < prev.point.y) {
-            lowestInCell3D.set(key, { point: v.clone(), normal: triNormal.clone() });
-          }
-        }
+      // Exact edge-comparison pass across 100% of triangles for topological local Y-minima
+      if (settings.protectIslands) {
+        const id0 = getOrAddVert(v0, triNormal);
+        const id1 = getOrAddVert(v1, triNormal);
+        const id2 = getOrAddVert(v2, triNormal);
+
+        const y0 = vPosY[id0];
+        const y1 = vPosY[id1];
+        const y2 = vPosY[id2];
+
+        if (y0 > y1 + 0.015) hasLowerNb[id0] = 1;
+        else if (y1 > y0 + 0.015) hasLowerNb[id1] = 1;
+
+        if (y1 > y2 + 0.015) hasLowerNb[id1] = 1;
+        else if (y2 > y1 + 0.015) hasLowerNb[id2] = 1;
+
+        if (y2 > y0 + 0.015) hasLowerNb[id2] = 1;
+        else if (y0 > y2 + 0.015) hasLowerNb[id0] = 1;
       }
 
       // 2. Overhang face detection (strided only on >100k tri ZBrush sculpts for interactive speed)
@@ -374,50 +409,57 @@ export function generateSmartSupportsForPlate(
       }
     }
 
-    // Confirm 3D local minima islands by checking neighboring 3×3×3 cells & downward BVH ray
+    // Extract confirmed topological local Y-minima (true islands!)
     if (settings.protectIslands) {
-      for (const [key, entry] of lowestInCell3D.entries()) {
-        if (isSealedInterior(entry.point)) continue;
-        const [cx, cy, cz] = key.split(',').map(Number);
-        let isLocalMin = true;
-        for (let dy = -1; dy <= 0 && isLocalMin; dy++) {
-          for (let dx = -1; dx <= 1 && isLocalMin; dx++) {
-            for (let dz = -1; dz <= 1 && isLocalMin; dz++) {
-              if (dx === 0 && dy === 0 && dz === 0) continue;
-              const neighbor = lowestInCell3D.get(`${cx + dx},${cy + dy},${cz + dz}`);
-              if (
-                neighbor &&
-                neighbor.point.y < entry.point.y - 0.25 &&
-                entry.point.y - neighbor.point.y < 3.2
-              ) {
-                isLocalMin = false;
-              }
-            }
+      const topoIslands: { point: THREE.Vector3; normal: THREE.Vector3 }[] = [];
+      for (let vid = 0; vid < vPosX.length; vid++) {
+        if (hasLowerNb[vid] !== 0) continue;
+        if (vPosY[vid] < 0.45) continue;
+        if (vNormY[vid] > -0.05) continue; // Ignore upward-facing saddle artifacts
+        const pt = new THREE.Vector3(vPosX[vid], vPosY[vid], vPosZ[vid]);
+        if (isSealedInterior(pt)) continue;
+
+        // Verify no geometry immediately below this point within 0.9mm
+        const downRay = new THREE.Ray(
+          new THREE.Vector3(pt.x, pt.y - 0.1, pt.z),
+          new THREE.Vector3(0, -1, 0)
+        );
+        const hit = bvh.raycastFirst(downRay, THREE.DoubleSide);
+        if (!hit || hit.distance > 0.9) {
+          topoIslands.push({
+            point: pt,
+            normal: new THREE.Vector3(vNormX[vid], vNormY[vid], vNormZ[vid]).normalize(),
+          });
+        }
+      }
+
+      // Deduplicate closely clustered flat-tip island vertices within 1.1mm
+      topoIslands.sort((a, b) => a.point.y - b.point.y);
+      const keptIslands: { point: THREE.Vector3; normal: THREE.Vector3 }[] = [];
+      for (const isl of topoIslands) {
+        let dup = false;
+        for (const k of keptIslands) {
+          if (isl.point.distanceToSquared(k.point) < 1.1 * 1.1) {
+            dup = true;
+            break;
           }
         }
-        if (isLocalMin) {
-          // Verify no geometry immediately below this point within 1.5mm
-          const downRay = new THREE.Ray(
-            new THREE.Vector3(entry.point.x, entry.point.y - 0.12, entry.point.z),
-            new THREE.Vector3(0, -1, 0)
-          );
-          const hit = bvh.raycastFirst(downRay, THREE.DoubleSide);
-          if (!hit || hit.distance > 1.5) {
-            const islandLoad: 'light' | 'medium' | 'heavy' =
-              entry.point.y <= heavyAnchorMaxY
-                ? 'heavy'
-                : entry.point.y <= modelMinY + modelHeight * 0.55
-                ? 'medium'
-                : 'light';
-            rawCandidates.push({
-              modelId: model.id,
-              point: entry.point,
-              normal: entry.normal,
-              isIsland: true,
-              loadClass: islandLoad,
-              priority: 1000 - entry.point.y, // Highest priority!
-            });
-          }
+        if (!dup) {
+          keptIslands.push(isl);
+          const islandLoad: 'light' | 'medium' | 'heavy' =
+            isl.point.y <= heavyAnchorMaxY
+              ? 'heavy'
+              : isl.point.y <= modelMinY + modelHeight * 0.55
+              ? 'medium'
+              : 'light';
+          rawCandidates.push({
+            modelId: model.id,
+            point: isl.point,
+            normal: isl.normal,
+            isIsland: true,
+            loadClass: islandLoad,
+            priority: 1000 - isl.point.y, // Highest priority!
+          });
         }
       }
     }
@@ -426,17 +468,19 @@ export function generateSmartSupportsForPlate(
   // Sort by priority (islands first, then sharpest/lowest overhangs)
   rawCandidates.sort((a, b) => b.priority - a.priority);
 
-  // Poisson-like spatial thinning with tighter coverage on steep red overhangs & islands
+  // Poisson-like spatial thinning: TRUE islands are NEVER thinned out by overhangs,
+  // only deduplicated against other islands within 1.1mm!
   const selected: CandidatePoint[] = [];
   for (const cand of rawCandidates) {
     const isSteepRed = cand.normal.y < -0.78;
     const minDist = cand.isIsland
-      ? Math.max(2.2, spacingMm * 0.52)
+      ? 1.1
       : isSteepRed
       ? Math.max(2.6, spacingMm * 0.72)
       : spacingMm;
     let tooClose = false;
     for (const s of selected) {
+      if (cand.isIsland && !s.isIsland) continue;
       const dx = cand.point.x - s.point.x;
       const dy = cand.point.y - s.point.y;
       const dz = cand.point.z - s.point.z;
@@ -449,7 +493,7 @@ export function generateSmartSupportsForPlate(
     if (!tooClose) {
       selected.push(cand);
     }
-    if (selected.length >= 420) break; // supports large/detailed meshes without starving upper overhangs
+    if (selected.length >= 460) break; // supports large/detailed meshes without starving upper overhangs
   }
 
   // Build tip endpoints with adaptive micro-tips (minimal contact area on light zones!)
@@ -663,10 +707,10 @@ export function generateSmartSupportsForPlate(
     }
 
     // 3. Fallback to collision-free part-to-part mini-support on the lower surface
-    const lowerAnchor = findLowerSurfaceAnchor(tip.tipEnd, allBvhs, 1.2, 42.0);
+    const lowerAnchor = findLowerSurfaceAnchor(tip.tipEnd, allBvhs, 0.8, 42.0);
     if (
       lowerAnchor &&
-      !cylinderHitsAnyMesh(tip.tipEnd, lowerAnchor, tip.branchRadius * 0.8, allBvhs, 0.15, 0.35)
+      !cylinderHitsAnyMesh(tip.tipEnd, lowerAnchor, tip.branchRadius * 0.65, allBvhs, 0.15, 0.7)
     ) {
       supports.push({
         id: tip.id,
