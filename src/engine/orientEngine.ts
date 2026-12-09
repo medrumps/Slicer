@@ -119,10 +119,10 @@ export function findOptimalOrientation(
   let flatBaseNormal: THREE.Vector3 | null = null;
   let bestFlatArea = 0;
   for (const b of normalBuckets.values()) {
-    if (b.area < totalArea * 0.045) continue; // At least 4.5% of total surface area
+    if (b.area < totalArea * 0.02) continue; // Catch even 25mm/32mm pedestals on highly detailed miniatures!
     const avgN = new THREE.Vector3(b.nx, b.ny, b.nz);
     const coherence = avgN.length() / b.area; // ~1.0 means genuinely flat plane!
-    if (coherence < 0.94) continue;
+    if (coherence < 0.93) continue;
     avgN.normalize();
     // Must lie on the exterior of the model (outward from COM)
     const toPlane = new THREE.Vector3(
@@ -269,9 +269,9 @@ export function findOptimalOrientation(
       }
     }
 
-    // Scale-proportional inversion penalty: never flip a miniature upside-down on its head/sword/crown;
-    // only allow 180° flip on standalone top-heavy limbs/wings where flipping actually lowers the center of mass!
-    const isInverted = Math.abs(rx) > (100 * Math.PI) / 180;
+    // Scale-proportional inversion penalty (only when no flat base normal was detected;
+    // when flatBaseNormal exists, qUpright + baseOrientationPenalty already guarantees upright orientation!)
+    const isInverted = !flatBaseNormal && Math.abs(rx) > (100 * Math.PI) / 180;
     const inversionThreshold = isInverted ? totalArea * 0.28 + 350 : 0;
 
     // Hard physics guard when a flat base/pedestal is detected:
@@ -308,32 +308,49 @@ export function findOptimalOrientation(
 
   const baseline = scoreOrientation(model.rotation[0], model.rotation[1], model.rotation[2]);
 
-  // Upright & tilted candidate set (NEVER flips a model 180° upside-down onto its head/crown/sword!).
-  // Tests fine upright tilts (0°, ±15°, ±25°, ±35°, ±45°, ±55°) across multiple Y-yaws (0°, 45°, 90°)
-  // so wide miniatures align along the wider printer X-axis and tilt cleanly without exceeding plate depth.
+  // Build candidate set:
+  // If a flat pedestal/base was detected (works for BOTH Z-up STLs AND ZBrush Y-up STLs!),
+  // first compute `qUpright` aligning `flatBaseNormal -> (0, -1, 0)` so the base is ALWAYS at the bottom,
+  // then test clean ergonomic tilts (0°, ±15°, ±25°, ±35°, ±45°, ±50°) relative to `qUpright`!
   const candidates: [number, number, number][] = [];
   const d2r = (d: number) => (d * Math.PI) / 180;
   const keepY = model.rotation[1];
 
-  const tiltAngles = [-55, -45, -35, -25, -15, 0, 15, 25, 35, 45, 55];
-  const sideAngles = [-45, -30, -15, 0, 15, 30, 45];
-  for (const dx of tiltAngles) {
-    for (const dz of sideAngles) {
-      // Skip extreme combined diagonal tilts > 62° from upright
-      if (Math.hypot(dx, dz) > 62) continue;
-      candidates.push([d2r(dx), keepY, d2r(dz)]);
-    }
-  }
+  const tiltAngles = [-50, -40, -30, -20, -10, 0, 10, 20, 30, 40, 50];
+  const sideAngles = [-40, -25, -12, 0, 12, 25, 40];
 
-  // Only consider 90° lay-flat orientations if the model is too tall to fit vertically in the printer!
-  if (printer && baseline.height > printer.heightMm - 8) {
+  if (flatBaseNormal) {
+    const downVec = new THREE.Vector3(0, -1, 0);
+    const qUpright = new THREE.Quaternion().setFromUnitVectors(
+      flatBaseNormal.clone().normalize(),
+      downVec
+    );
+    for (const dx of tiltAngles) {
+      for (const dz of sideAngles) {
+        if (Math.hypot(dx, dz) > 55) continue;
+        const qTilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(d2r(dx), keepY, d2r(dz)));
+        const qFinal = qTilt.multiply(qUpright.clone());
+        const eu = new THREE.Euler().setFromQuaternion(qFinal, 'XYZ');
+        candidates.push([eu.x, eu.y, eu.z]);
+      }
+    }
+  } else {
+    // Organic part without a flat pedestal: test upright tilts AND ±90° (for Y-up ZBrush parts)
+    for (const dx of tiltAngles) {
+      for (const dz of sideAngles) {
+        if (Math.hypot(dx, dz) > 58) continue;
+        candidates.push([d2r(dx), keepY, d2r(dz)]);
+      }
+    }
     for (const [dx, dz] of [
       [90, 0],
       [-90, 0],
       [0, 90],
       [0, -90],
       [90, 25],
+      [90, -25],
       [-90, 25],
+      [-90, -25],
     ]) {
       candidates.push([d2r(dx), keepY, d2r(dz)]);
     }
