@@ -11,7 +11,8 @@ import { findOptimalOrientation } from '../../engine/orientEngine';
 import { cutModelWithKey } from '../../engine/cutEngine';
 import { computeCompactNesting, packModelsAcrossPlates } from '../../engine/nestingEngine';
 import { computeAssemblyStats } from '../../engine/assemblyEngine';
-import { generateSmartSupportsForPlate } from '../../engine/supportEngine';
+import { generateSmartSupportsForPlate, computeSupportStats } from '../../engine/supportEngine';
+import { parseChituboxFile } from '../../engine/chituboxParser';
 import {
   clonePlatesForHistory,
   defaultHollow,
@@ -261,6 +262,80 @@ export const createModelSlice: StateCreator<
 
     for (const file of fileArr) {
       try {
+        if (file.name.toLowerCase().endsWith('.chitubox')) {
+          set({
+            loadingTitle: 'Importando Projeto ChiTuBox (.chitubox)',
+            loadingBanner: `Lendo malhas e suportes de "${file.name}"...`,
+            loadingProgress: null,
+          });
+          await new Promise((r) => setTimeout(r, 16));
+          const parsed = await parseChituboxFile(file, supportSettings);
+
+          set((s) => {
+            const plate = s.plates.find((p) => p.id === activePlateId);
+            const baseCount = plate?.models.length ?? 0;
+            const newModels: ModelInstance[] = [];
+            const addedSupports = [...(plate?.supports ?? [])];
+            const addedTrunks = [...(plate?.trunks ?? [])];
+            const addedBraces = [...(plate?.braces ?? [])];
+
+            parsed.models.forEach((pm, idx) => {
+              const geoId = uid('geo_cbx');
+              const mdlId = uid('mdl');
+              registerGeometry(geoId, pm.geometry);
+              newModels.push({
+                id: mdlId,
+                name: pm.name,
+                geometryId: geoId,
+                originalGeometryId: geoId,
+                position: pm.position,
+                rotation: [0, 0, 0],
+                scale: [1, 1, 1],
+                baseVolumeMm3: pm.volumeMm3,
+                originalVolumeMm3: pm.volumeMm3,
+                baseSize: pm.size,
+                originalCenter: pm.originalCenter,
+                color: MODEL_COLORS[(baseCount + idx) % MODEL_COLORS.length],
+                hollow: defaultHollow(),
+                drainHoles: [],
+              });
+              for (const sup of pm.supports) {
+                addedSupports.push({ ...sup, modelId: mdlId });
+              }
+              addedTrunks.push(...pm.trunks);
+              addedBraces.push(...pm.braces);
+            });
+
+            const firstNewId = newModels[0]?.id ?? s.selectedModelId;
+            return {
+              plates: s.plates.map((p) =>
+                p.id === activePlateId
+                  ? {
+                      ...p,
+                      models: [...p.models, ...newModels],
+                      supports: addedSupports,
+                      trunks: addedTrunks,
+                      braces: addedBraces,
+                      supportStats: computeSupportStats(
+                        addedSupports,
+                        addedTrunks,
+                        addedBraces,
+                        s.supportSettings
+                      ),
+                    }
+                  : p
+              ),
+              selectedModelId: firstNewId,
+              selectedModelIds: newModels.map((m) => m.id),
+              loadingBanner: null,
+              loadingTitle: null,
+              loadingProgress: null,
+              statusMessage: `Importado .chitubox: ${file.name} (${newModels.length} peça(s) • ${parsed.totalSupports} suportes • ${parsed.totalTrunks} troncos • ${parsed.totalBraces} conexões)`,
+            };
+          });
+          continue;
+        }
+
         const parsed = await parseModelFile(file);
         const geoId = uid('geo');
         registerGeometry(geoId, parsed.geometry);
@@ -295,6 +370,9 @@ export const createModelSlice: StateCreator<
         });
       } catch (err) {
         set({
+          loadingBanner: null,
+          loadingTitle: null,
+          loadingProgress: null,
           statusMessage: err instanceof Error ? err.message : 'Erro ao importar modelo',
         });
       }

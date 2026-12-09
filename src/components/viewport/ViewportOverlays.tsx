@@ -430,7 +430,7 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
       {isDraggingFile && (
         <div className="absolute inset-0 bg-sky-500/15 border-2 border-dashed border-sky-400 flex items-center justify-center z-30 backdrop-blur-[2px]">
           <div className="px-6 py-4 rounded-xl bg-[#121622] border border-sky-500/40 text-sky-200 font-medium">
-            Solte arquivos .STL ou .OBJ aqui para importar na placa atual
+            Solte arquivos .STL, .OBJ ou .CHITUBOX aqui para importar na placa atual
           </div>
         </div>
       )}

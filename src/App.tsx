@@ -99,7 +99,7 @@ export const App: React.FC = () => {
         <span className="truncate">{statusMessage ?? 'Pronto'}</span>
         <span className="text-slate-500">
           {activePlate?.name} • {activePlate?.models.length ?? 0} modelos •{' '}
-          {activePlate?.supports.length ?? 0} suportes • Arraste .STL/.OBJ para importar
+          {activePlate?.supports.length ?? 0} suportes • Arraste .STL/.OBJ/.CHITUBOX para importar
         </span>
       </footer>
     </div>
