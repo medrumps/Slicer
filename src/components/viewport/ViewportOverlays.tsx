@@ -431,10 +431,10 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
         </div>
       )}
 
-      {/* Drag & drop overlay */}
+      {/* Drag & drop overlay (pointer-events-none so it never triggers dragLeave flicker!) */}
       {isDraggingFile && (
-        <div className="absolute inset-0 bg-sky-500/15 border-2 border-dashed border-sky-400 flex items-center justify-center z-30 backdrop-blur-[2px]">
-          <div className="px-6 py-4 rounded-xl bg-[#121622] border border-sky-500/40 text-sky-200 font-medium">
+        <div className="pointer-events-none absolute inset-0 bg-sky-500/15 border-2 border-dashed border-sky-400 flex items-center justify-center z-30 backdrop-blur-[2px]">
+          <div className="px-6 py-4 rounded-xl bg-[#121622] border border-sky-500/40 text-sky-200 font-medium shadow-2xl">
             Solte arquivos .STL, .OBJ ou .CHITUBOX aqui para importar na placa atual
           </div>
         </div>

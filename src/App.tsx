@@ -21,6 +21,29 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  // Prevent browser from navigating away if a file is dropped anywhere in the window
+  useEffect(() => {
+    const onWinDragOver = (e: DragEvent) => {
+      if (e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files')) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+      }
+    };
+    const onWinDrop = (e: DragEvent) => {
+      if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+        e.preventDefault();
+        const dropped = Array.from(e.dataTransfer.files);
+        void useSlicerStore.getState().importFiles(dropped);
+      }
+    };
+    window.addEventListener('dragover', onWinDragOver);
+    window.addEventListener('drop', onWinDrop);
+    return () => {
+      window.removeEventListener('dragover', onWinDragOver);
+      window.removeEventListener('drop', onWinDrop);
+    };
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;

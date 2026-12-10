@@ -44,6 +44,7 @@ export const Viewport3D: React.FC = () => {
   }>({ models: [], supports: [], floors: [] });
   const activeModelMeshesRef = useRef<Map<string, THREE.Mesh>>(new Map());
   const clipYRef = useRef<number | null>(null);
+  const dragDepthRef = useRef(0);
 
   // Initialize Three.js once
   useEffect(() => {
@@ -613,11 +614,43 @@ export const Viewport3D: React.FC = () => {
     }
   }, [viewMode, plates.length, printer.widthMm]);
 
+  const hasDraggedFiles = (e: React.DragEvent) =>
+    Array.from(e.dataTransfer.types || []).includes('Files');
+
+  const handleDragEnter = (e: React.DragEvent) => {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current += 1;
+    setIsDraggingFile(true);
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'copy';
+    if (!isDraggingFile) setIsDraggingFile(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDraggingFile(false);
+    }
+  };
+
   const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = 0;
     setIsDraggingFile(false);
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      await useSlicerStore.getState().importFiles(e.dataTransfer.files);
+    const droppedFiles = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : [];
+    if (droppedFiles.length > 0) {
+      await useSlicerStore.getState().importFiles(droppedFiles);
     }
   };
 
@@ -630,11 +663,9 @@ export const Viewport3D: React.FC = () => {
   return (
     <div
       className="relative flex-1 h-full overflow-hidden bg-[#0c0f16]"
-      onDragOver={(e) => {
-        e.preventDefault();
-        setIsDraggingFile(true);
-      }}
-      onDragLeave={() => setIsDraggingFile(false)}
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
       <div
