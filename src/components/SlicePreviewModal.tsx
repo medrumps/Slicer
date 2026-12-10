@@ -76,24 +76,14 @@ export const SlicePreviewModal: React.FC<Props> = ({ open, onClose }) => {
   const [exportLabel, setExportLabel] = useState('');
   const [lastExportInfo, setLastExportInfo] = useState<string | null>(null);
   const [sliceRevision, setSliceRevision] = useState(0);
-  const [ctbPortraitOverride, setCtbPortraitOverride] = useState<boolean>(() =>
-    shouldSwapCtbPortraitLcd(printer)
-  );
 
-  useEffect(() => {
-    setCtbPortraitOverride(shouldSwapCtbPortraitLcd(printer));
-  }, [printer]);
-
-  const effectiveExportPrinter = useMemo(
-    () => ({ ...printer, ctbPortraitLcd: ctbPortraitOverride }),
-    [printer, ctbPortraitOverride]
-  );
-  const exportResX = ctbPortraitOverride
+  const isPortraitLcd = shouldSwapCtbPortraitLcd(printer);
+  const exportResX = isPortraitLcd
     ? Math.min(printer.resX, printer.resY)
-    : Math.max(printer.resX, printer.resY);
-  const exportResY = ctbPortraitOverride
+    : printer.resX;
+  const exportResY = isPortraitLcd
     ? Math.max(printer.resX, printer.resY)
-    : Math.min(printer.resX, printer.resY);
+    : printer.resY;
 
   // Trigger GPU preview slicing when modal opens
   useEffect(() => {
@@ -205,7 +195,7 @@ export const SlicePreviewModal: React.FC<Props> = ({ open, onClose }) => {
     try {
       const res = await slicePlateToCTB(
         activePlate,
-        effectiveExportPrinter,
+        printer,
         printSettings,
         metrics.estimatedTimeSec,
         metrics.estimatedCost,
@@ -237,7 +227,7 @@ export const SlicePreviewModal: React.FC<Props> = ({ open, onClose }) => {
         setExportLabel(`Placa ${idx + 1}/${nonEmpty.length}: ${pl.name}`);
         const res = await slicePlateToCTB(
           pl,
-          effectiveExportPrinter,
+          printer,
           printSettings,
           pm.estimatedTimeSec,
           pm.estimatedCost,
@@ -666,34 +656,6 @@ export const SlicePreviewModal: React.FC<Props> = ({ open, onClose }) => {
 
             {/* Export Native .CTB CTA */}
             <div className="space-y-2.5 pt-4 border-t border-slate-800">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="text-slate-400">Resolução LCD (.ctb):</span>
-                <div className="flex gap-1">
-                  <button
-                    onClick={() => setCtbPortraitOverride(true)}
-                    title="Padrão retrato (ex: Creality LD-002H: 1620×2560)"
-                    className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold cursor-pointer ${
-                      ctbPortraitOverride
-                        ? 'bg-emerald-500 text-slate-950'
-                        : 'bg-slate-800 text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {Math.min(printer.resX, printer.resY)}×{Math.max(printer.resX, printer.resY)}
-                  </button>
-                  <button
-                    onClick={() => setCtbPortraitOverride(false)}
-                    title="Paisagem (use se a impressora acusar Different resolution with projector)"
-                    className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold cursor-pointer ${
-                      !ctbPortraitOverride
-                        ? 'bg-emerald-500 text-slate-950'
-                        : 'bg-slate-800 text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {Math.max(printer.resX, printer.resY)}×{Math.min(printer.resX, printer.resY)}
-                  </button>
-                </div>
-              </div>
-
               <div className="flex items-center justify-between text-[11px]">
                 <span className="text-slate-400">Anti-Aliasing GPU:</span>
                 <div className="flex gap-1">
