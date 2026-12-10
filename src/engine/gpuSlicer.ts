@@ -5,7 +5,12 @@ import {
   computeRotatedVerticalBounds,
   getGeometry,
 } from './geometryUtils';
-import { buildCTBFileBuffer, CTBSlicedLayer, encodeCtbRle7 } from './ctbExporter';
+import {
+  buildCTBFileBuffer,
+  CTBSlicedLayer,
+  encodeCtbRle7,
+  shouldSwapCtbPortraitLcd,
+} from './ctbExporter';
 
 export interface PreviewSliceLayer {
   index: number;
@@ -554,7 +559,7 @@ export async function slicePlateToCTB(
   estimatedCost: number,
   onProgress?: (pct: number, currentLayer: number, totalLayers: number) => void
 ): Promise<{ buffer: ArrayBuffer; layerCount: number; sliceVolumeMl: number; sizeBytes: number }> {
-  const isPortraitLcd = !!printer.ctbPortraitLcd;
+  const isPortraitLcd = shouldSwapCtbPortraitLcd(printer);
   const width = isPortraitLcd ? Math.min(printer.resX, printer.resY) : printer.resX;
   const height = isPortraitLcd ? Math.max(printer.resX, printer.resY) : printer.resY;
   const aa = settings.antiAliasingLevel ?? 1;

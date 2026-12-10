@@ -155,6 +155,22 @@ export function cryptCtbLayerBuffer(seed: number, layerIndex: number, data: Uint
 }
 
 /**
+ * Returns true if the printer's physical Chitu LCD expects portrait (min×max, e.g. 1620×2560)
+ * in the CTB header while ResinFlow displays the build plate in landscape (max×min).
+ * Handles legacy `.resinflow` project files where `ctbPortraitLcd` wasn't saved yet.
+ */
+export function shouldSwapCtbPortraitLcd(printer: PrinterProfile): boolean {
+  if (typeof printer.ctbPortraitLcd === 'boolean') return printer.ctbPortraitLcd;
+  const idOrName = `${printer.id} ${printer.name}`.toLowerCase();
+  return (
+    idOrName.includes('ld-002h') ||
+    idOrName.includes('ld002h') ||
+    idOrName.includes('ld-002r') ||
+    idOrName.includes('mars 2')
+  );
+}
+
+/**
  * Builds a complete spec-compliant binary `.ctb` (v3, Magic 0x12FD0086) ArrayBuffer
  * matching UVtools `ChituboxFile.cs` & Creality LD-002H / ChiTuBox firmware requirements:
  * - 112-byte Header (with Header.AntiAliasLevel = 1 and non-zero EncryptionKey)
@@ -170,7 +186,7 @@ export function buildCTBFileBuffer(input: CTBExportInput): ArrayBuffer {
   const totalHeightMm = layerCount * settings.layerHeightMm;
 
   // Match physical LCD orientation (e.g. Creality LD-002H expects 1620x2560, 82.62x130.56 mm)
-  const isPortraitLcd = !!printer.ctbPortraitLcd;
+  const isPortraitLcd = shouldSwapCtbPortraitLcd(printer);
   const ctbResX = isPortraitLcd ? Math.min(printer.resX, printer.resY) : printer.resX;
   const ctbResY = isPortraitLcd ? Math.max(printer.resX, printer.resY) : printer.resY;
   const ctbBedX = isPortraitLcd ? Math.min(printer.widthMm, printer.depthMm) : printer.widthMm;

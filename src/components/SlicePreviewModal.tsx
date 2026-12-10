@@ -23,7 +23,7 @@ import {
   slicePlateForPreview,
   slicePlateToCTB,
 } from '../engine/gpuSlicer';
-import { downloadCTBFile } from '../engine/ctbExporter';
+import { downloadCTBFile, shouldSwapCtbPortraitLcd } from '../engine/ctbExporter';
 import { getPlateOutOfBoundsViolations } from '../engine/nestingEngine';
 
 interface Props {
@@ -76,6 +76,24 @@ export const SlicePreviewModal: React.FC<Props> = ({ open, onClose }) => {
   const [exportLabel, setExportLabel] = useState('');
   const [lastExportInfo, setLastExportInfo] = useState<string | null>(null);
   const [sliceRevision, setSliceRevision] = useState(0);
+  const [ctbPortraitOverride, setCtbPortraitOverride] = useState<boolean>(() =>
+    shouldSwapCtbPortraitLcd(printer)
+  );
+
+  useEffect(() => {
+    setCtbPortraitOverride(shouldSwapCtbPortraitLcd(printer));
+  }, [printer]);
+
+  const effectiveExportPrinter = useMemo(
+    () => ({ ...printer, ctbPortraitLcd: ctbPortraitOverride }),
+    [printer, ctbPortraitOverride]
+  );
+  const exportResX = ctbPortraitOverride
+    ? Math.min(printer.resX, printer.resY)
+    : Math.max(printer.resX, printer.resY);
+  const exportResY = ctbPortraitOverride
+    ? Math.max(printer.resX, printer.resY)
+    : Math.min(printer.resX, printer.resY);
 
   // Trigger GPU preview slicing when modal opens
   useEffect(() => {
@@ -187,7 +205,7 @@ export const SlicePreviewModal: React.FC<Props> = ({ open, onClose }) => {
     try {
       const res = await slicePlateToCTB(
         activePlate,
-        printer,
+        effectiveExportPrinter,
         printSettings,
         metrics.estimatedTimeSec,
         metrics.estimatedCost,
@@ -196,7 +214,7 @@ export const SlicePreviewModal: React.FC<Props> = ({ open, onClose }) => {
 
       downloadCTBFile(activePlate.name, res.buffer);
       const mb = (res.sizeBytes / (1024 * 1024)).toFixed(2);
-      const msg = `${activePlate.name}.ctb exportado (${res.layerCount} camadas • ${mb} MB • ${printSettings.antiAliasingLevel}x AA)`;
+      const msg = `${activePlate.name}.ctb exportado (${exportResX}×${exportResY} • ${res.layerCount} camadas • ${mb} MB • CTB v3)`;
       setLastExportInfo(msg);
       setStatusMessage(msg);
     } catch (err) {
@@ -219,7 +237,7 @@ export const SlicePreviewModal: React.FC<Props> = ({ open, onClose }) => {
         setExportLabel(`Placa ${idx + 1}/${nonEmpty.length}: ${pl.name}`);
         const res = await slicePlateToCTB(
           pl,
-          printer,
+          effectiveExportPrinter,
           printSettings,
           pm.estimatedTimeSec,
           pm.estimatedCost,
@@ -649,6 +667,34 @@ export const SlicePreviewModal: React.FC<Props> = ({ open, onClose }) => {
             {/* Export Native .CTB CTA */}
             <div className="space-y-2.5 pt-4 border-t border-slate-800">
               <div className="flex items-center justify-between text-[11px]">
+                <span className="text-slate-400">Resolução LCD (.ctb):</span>
+                <div className="flex gap-1">
+                  <button
+                    onClick={() => setCtbPortraitOverride(true)}
+                    title="Padrão retrato (ex: Creality LD-002H: 1620×2560)"
+                    className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold cursor-pointer ${
+                      ctbPortraitOverride
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {Math.min(printer.resX, printer.resY)}×{Math.max(printer.resX, printer.resY)}
+                  </button>
+                  <button
+                    onClick={() => setCtbPortraitOverride(false)}
+                    title="Paisagem (use se a impressora acusar Different resolution with projector)"
+                    className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold cursor-pointer ${
+                      !ctbPortraitOverride
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {Math.max(printer.resX, printer.resY)}×{Math.min(printer.resX, printer.resY)}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between text-[11px]">
                 <span className="text-slate-400">Anti-Aliasing GPU:</span>
                 <div className="flex gap-1">
                   {([1, 2, 4] as const).map((aa) => (
@@ -722,8 +768,8 @@ export const SlicePreviewModal: React.FC<Props> = ({ open, onClose }) => {
                 </button>
               )}
               <p className="text-[10px] text-slate-500 text-center">
-                Formato CTB v2 nativo com RLE7 e miniatura 3D — pronto para o pendrive da LD-002H ou
-                inspeção no UVtools.
+                Formato CTB v3 ({exportResX}×{exportResY}) com RLE7, criptografia Chitu e miniatura
+                3D — pronto para o pendrive ou inspeção no UVtools.
               </p>
             </div>
           </div>
