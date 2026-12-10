@@ -135,8 +135,13 @@ export const createPlateSlice: StateCreator<
     try {
       const loaded = await importProjectFromFile(file);
       const firstId = loaded.plates[0]?.models[0]?.id ?? null;
+      // Merge with matching built-in preset so legacy .resinflow files inherit newer fields (e.g. ctbPortraitLcd)
+      const matchedPreset = PRINTER_PRESETS.find((pr) => pr.id === loaded.printer?.id);
+      const hydratedPrinter = matchedPreset
+        ? { ...matchedPreset, ...loaded.printer, ctbPortraitLcd: loaded.printer.ctbPortraitLcd ?? matchedPreset.ctbPortraitLcd }
+        : loaded.printer;
       set({
-        printer: loaded.printer,
+        printer: hydratedPrinter,
         printSettings: { ...DEFAULT_PRINT_SETTINGS, ...loaded.printSettings },
         supportSettings: { ...DEFAULT_SUPPORT_SETTINGS, ...loaded.supportSettings },
         plates: loaded.plates,
