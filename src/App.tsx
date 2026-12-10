@@ -4,10 +4,21 @@ import { LeftToolbar } from './components/LeftToolbar';
 import { Viewport3D } from './components/Viewport3D';
 import { RightPanel } from './components/RightPanel';
 import { SlicePreviewModal } from './components/SlicePreviewModal';
+import {
+  OnboardingTutorialModal,
+  TUTORIAL_STORAGE_KEY,
+} from './components/OnboardingTutorialModal';
 import { useSlicerStore } from './store/useSlicerStore';
 
 export const App: React.FC = () => {
   const [sliceOpen, setSliceOpen] = useState(false);
+  const [tutorialOpen, setTutorialOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(TUTORIAL_STORAGE_KEY) !== '1';
+    } catch {
+      return false;
+    }
+  });
   const statusMessage = useSlicerStore((s) => s.statusMessage);
   const loadingBanner = useSlicerStore((s) => s.loadingBanner);
   const loadingTitle = useSlicerStore((s) => s.loadingTitle);
@@ -88,13 +99,17 @@ export const App: React.FC = () => {
 
   return (
     <div className="h-screen w-screen flex flex-col bg-[#0f1117] text-slate-100 overflow-hidden">
-      <TopBar onOpenSlice={() => setSliceOpen(true)} />
+      <TopBar
+        onOpenSlice={() => setSliceOpen(true)}
+        onOpenTutorial={() => setTutorialOpen(true)}
+      />
       <div className="flex-1 flex min-h-0 overflow-hidden">
         <LeftToolbar />
         <Viewport3D />
         <RightPanel />
       </div>
       <SlicePreviewModal open={sliceOpen} onClose={() => setSliceOpen(false)} />
+      <OnboardingTutorialModal open={tutorialOpen} onClose={() => setTutorialOpen(false)} />
       {loadingBanner && (
         <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center">
           <div className="px-6 py-5 rounded-2xl bg-[#141824] border border-violet-500/40 shadow-2xl max-w-md w-full text-center space-y-3">

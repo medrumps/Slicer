@@ -14,15 +14,17 @@ import {
   Redo2,
   Save,
   FolderInput,
+  HelpCircle,
 } from 'lucide-react';
 import { useSlicerStore } from '../store/useSlicerStore';
 import { exportPlateToSTL } from '../engine/geometryUtils';
 
 interface TopBarProps {
   onOpenSlice: () => void;
+  onOpenTutorial: () => void;
 }
 
-export const TopBar: React.FC<TopBarProps> = ({ onOpenSlice }) => {
+export const TopBar: React.FC<TopBarProps> = ({ onOpenSlice, onOpenTutorial }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const projectInputRef = useRef<HTMLInputElement>(null);
   const [demoMenuOpen, setDemoMenuOpen] = useState(false);
@@ -273,10 +275,19 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenSlice }) => {
           onClick={onOpenSlice}
           disabled={!activePlate || activePlate.models.length === 0}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-gradient-to-r from-sky-500 to-emerald-500 hover:brightness-110 disabled:opacity-40 text-xs font-bold text-slate-950 shadow-sm shadow-sky-500/20 transition cursor-pointer"
-          title="Fatiar na GPU, inspecionar camadas/ilhas e exportar .ctb para a Creality LD-002H"
+          title="Fatiar na GPU, inspecionar camadas/ilhas e exportar .ctb para a impressora"
         >
           <Cpu className="w-3.5 h-3.5" />
           <span>Fatiar (.ctb)</span>
+        </button>
+
+        <button
+          onClick={onOpenTutorial}
+          className="flex items-center gap-1 px-2 py-1.5 rounded-md bg-slate-800/80 hover:bg-slate-700 border border-slate-700/80 text-xs font-medium text-sky-300 hover:text-white transition cursor-pointer"
+          title="Rever tutorial de como usar o ResinFlow"
+        >
+          <HelpCircle className="w-3.5 h-3.5" />
+          <span className="hidden xl:inline">Tutorial</span>
         </button>
       </div>
     </header>
