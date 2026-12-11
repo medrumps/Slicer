@@ -64,6 +64,21 @@ export function computeSupportsVolumeMm3(
   return vol;
 }
 
+/**
+ * Trapezoidal Z-axis stepper motion time (seconds) accounting for real firmware acceleration/deceleration.
+ * Chitu / Creality / Elegoo Z-leadscrews accelerate at ~3.5 mm/s² (not instantaneous).
+ */
+function trapezoidalMoveTimeSec(distanceMm: number, speedMmMin: number, accelMmS2 = 3.5): number {
+  const d = Math.max(0, distanceMm);
+  const v = Math.max(0.05, speedMmMin / 60); // mm/s
+  if (d <= 0) return 0;
+  const accelDist = (v * v) / accelMmS2; // distance needed to accelerate + decelerate
+  if (d >= accelDist) {
+    return d / v + v / accelMmS2;
+  }
+  return 2 * Math.sqrt(d / accelMmS2);
+}
+
 export function calculatePlateMetrics(
   plate: Plate,
   settings: PrintSettings,
@@ -97,15 +112,25 @@ export function calculatePlateMetrics(
 
   let estimatedTimeSec = 0;
   if (layerCount > 0) {
-    const liftTimeSec = (settings.liftDistanceMm / Math.max(1, settings.liftSpeedMmMin)) * 60;
-    const retractTimeSec =
-      (settings.liftDistanceMm / Math.max(1, settings.retractSpeedMmMin)) * 60;
-    const cycleOverhead = liftTimeSec + retractTimeSec + settings.lightOffDelaySec;
+    // Realistic Chitu MSLA timing:
+    // 1. Trapezoidal Z-stepper acceleration/deceleration (~3.5 mm/s²) on lift & retract
+    // 2. Per-layer USB .ctb decode + FPGA/LCD frame push + UV settle (~0.46s/layer)
+    // 3. Initial Z-homing + final Z-park (~45s per plate)
+    const liftTimeSec = trapezoidalMoveTimeSec(settings.liftDistanceMm, settings.liftSpeedMmMin);
+    const retractTimeSec = trapezoidalMoveTimeSec(
+      settings.liftDistanceMm,
+      settings.retractSpeedMmMin
+    );
+    const firmwareLcdOverheadSec = 0.46;
+    const homingAndParkSec = 45;
+    const cycleOverhead =
+      liftTimeSec + retractTimeSec + settings.lightOffDelaySec + firmwareLcdOverheadSec;
 
     const bottomCount = Math.min(layerCount, settings.bottomLayers);
     const normalCount = Math.max(0, layerCount - bottomCount);
 
     estimatedTimeSec =
+      homingAndParkSec +
       bottomCount * (settings.bottomExposureSec + cycleOverhead) +
       normalCount * (settings.normalExposureSec + cycleOverhead);
   }
