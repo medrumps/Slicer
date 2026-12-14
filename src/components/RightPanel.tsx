@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Sparkles, CircleDashed, Box, Printer } from 'lucide-react';
+import { Sparkles, CircleDashed, Box, Printer, PanelRightOpen } from 'lucide-react';
 import { useSlicerStore } from '../store/useSlicerStore';
 import { calculatePlateMetrics } from '../engine/metrics';
 import { ConsolidatedSummary } from './inspector/ConsolidatedSummary';
@@ -10,8 +10,46 @@ import { PrinterTab } from './inspector/PrinterTab';
 
 type InspectorTab = 'supports' | 'hollow' | 'model' | 'printer';
 
+const TABS: {
+  id: InspectorTab;
+  label: string;
+  activeBorder: string;
+  activeText: string;
+  icon: React.ReactNode;
+}[] = [
+  {
+    id: 'supports',
+    label: 'Suportes',
+    activeBorder: 'border-emerald-400 bg-emerald-500/5',
+    activeText: 'text-emerald-300',
+    icon: <Sparkles className="w-3.5 h-3.5" />,
+  },
+  {
+    id: 'hollow',
+    label: 'Vazar',
+    activeBorder: 'border-violet-400 bg-violet-500/5',
+    activeText: 'text-violet-300',
+    icon: <CircleDashed className="w-3.5 h-3.5" />,
+  },
+  {
+    id: 'model',
+    label: 'Modelo',
+    activeBorder: 'border-sky-400 bg-sky-500/5',
+    activeText: 'text-sky-300',
+    icon: <Box className="w-3.5 h-3.5" />,
+  },
+  {
+    id: 'printer',
+    label: 'Impr.',
+    activeBorder: 'border-amber-400 bg-amber-500/5',
+    activeText: 'text-amber-300',
+    icon: <Printer className="w-3.5 h-3.5" />,
+  },
+];
+
 export const RightPanel: React.FC = () => {
   const [tab, setTab] = useState<InspectorTab>('supports');
+  const [collapsed, setCollapsed] = useState(false);
 
   const printer = useSlicerStore((s) => s.printer);
   const printSettings = useSlicerStore((s) => s.printSettings);
@@ -47,61 +85,72 @@ export const RightPanel: React.FC = () => {
 
   const activeMetrics = allMetrics.find((m) => m.plateId === activePlateId);
 
+  if (collapsed) {
+    return (
+      <aside className="w-12 bg-[#141824] border-l border-slate-800/90 flex flex-col items-center py-2.5 gap-2 shrink-0 z-10">
+        <button
+          type="button"
+          onClick={() => setCollapsed(false)}
+          title="Expandir painel lateral"
+          className="p-2 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-sky-300 hover:text-white transition cursor-pointer"
+        >
+          <PanelRightOpen className="w-4 h-4" />
+        </button>
+
+        <div className="w-6 h-px bg-slate-800 my-0.5" />
+
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => {
+              setTab(t.id);
+              setCollapsed(false);
+            }}
+            title={t.label}
+            className={`w-9 py-2 rounded-lg flex flex-col items-center gap-0.5 text-[9px] font-medium transition cursor-pointer ${
+              tab === t.id
+                ? `bg-slate-800 ${t.activeText}`
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+            }`}
+          >
+            {t.icon}
+            <span>{t.label.slice(0, 4)}</span>
+          </button>
+        ))}
+      </aside>
+    );
+  }
+
   return (
-    <aside className="w-[340px] bg-[#141824] border-l border-slate-800/90 flex flex-col h-full shrink-0 z-10 overflow-hidden">
+    <aside className="w-[332px] bg-[#141824] border-l border-slate-800/90 flex flex-col h-full shrink-0 z-10 overflow-hidden">
       <ConsolidatedSummary
         allMetrics={allMetrics}
         activePlateId={activePlateId}
         totals={totals}
         onSelectPlate={setActivePlate}
+        onCollapsePanel={() => setCollapsed(true)}
       />
 
       {/* Inspector Tabs */}
       <div className="grid grid-cols-4 border-b border-slate-800 bg-[#121622] text-[11px] font-medium">
-        <button
-          onClick={() => setTab('supports')}
-          className={`py-2.5 flex items-center justify-center gap-1 border-b-2 transition cursor-pointer ${
-            tab === 'supports'
-              ? 'border-emerald-400 text-emerald-300 bg-emerald-500/5'
-              : 'border-transparent text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <Sparkles className="w-3.5 h-3.5" /> Suportes
-        </button>
-        <button
-          onClick={() => setTab('hollow')}
-          className={`py-2.5 flex items-center justify-center gap-1 border-b-2 transition cursor-pointer ${
-            tab === 'hollow'
-              ? 'border-violet-400 text-violet-300 bg-violet-500/5'
-              : 'border-transparent text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <CircleDashed className="w-3.5 h-3.5" /> Vazar
-        </button>
-        <button
-          onClick={() => setTab('model')}
-          className={`py-2.5 flex items-center justify-center gap-1 border-b-2 transition cursor-pointer ${
-            tab === 'model'
-              ? 'border-sky-400 text-sky-300 bg-sky-500/5'
-              : 'border-transparent text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <Box className="w-3.5 h-3.5" /> Modelo
-        </button>
-        <button
-          onClick={() => setTab('printer')}
-          className={`py-2.5 flex items-center justify-center gap-1 border-b-2 transition cursor-pointer ${
-            tab === 'printer'
-              ? 'border-amber-400 text-amber-300 bg-amber-500/5'
-              : 'border-transparent text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <Printer className="w-3.5 h-3.5" /> Impr.
-        </button>
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            onClick={() => setTab(t.id)}
+            className={`py-2 flex items-center justify-center gap-1 border-b-2 transition cursor-pointer ${
+              tab === t.id
+                ? `${t.activeBorder} ${t.activeText}`
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            {t.icon} {t.label}
+          </button>
+        ))}
       </div>
 
       {/* Tab Body */}
-      <div className="flex-1 overflow-y-auto p-3 pb-20 space-y-4">
+      <div className="flex-1 overflow-y-auto p-2.5 pb-16 space-y-2.5">
         {tab === 'supports' && (
           <SupportsTab activePlate={activePlate} selectedModel={selectedModel} />
         )}

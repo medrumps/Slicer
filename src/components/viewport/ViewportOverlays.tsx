@@ -11,6 +11,7 @@ import {
   Ruler,
   ArrowLeft,
   Check,
+  Wand2,
 } from 'lucide-react';
 import { ActiveTool, ModelInstance, ViewMode } from '../../types/slicer';
 import { useSlicerStore } from '../../store/useSlicerStore';
@@ -294,6 +295,14 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
       <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-24px)] flex flex-wrap items-center justify-center gap-1 px-2 py-1.5 rounded-2xl bg-[#121622]/92 border border-slate-700/80 shadow-xl backdrop-blur-md">
         {!assemblyPreview && (
           <>
+            <button
+              onClick={() => autoOrientSelectedModel(true, false)}
+              title="Mágica: Rotação Ideal + Suportes em 1 clique (funciona mesmo com o painel recolhido)"
+              className="whitespace-nowrap flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-gradient-to-r from-amber-400/20 to-emerald-400/20 border border-emerald-400/40 text-emerald-200 hover:brightness-125 transition cursor-pointer"
+            >
+              <Wand2 className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <span>Mágica</span>
+            </button>
             <button
               onClick={() => autoOrientSelectedModel(false)}
               title="Rotação Ideal Automática na peça selecionada"

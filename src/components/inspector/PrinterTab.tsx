@@ -16,6 +16,7 @@ import {
   PRINTER_PRESETS,
   PrinterProfile,
 } from '../../types/slicer';
+import { CollapsibleSection } from './CollapsibleSection';
 
 interface PrinterTabProps {
   activeMetrics: PlateMetrics | undefined;
@@ -451,12 +452,14 @@ export const PrinterTab: React.FC<PrinterTabProps> = ({ activeMetrics }) => {
         </div>
       </div>
 
-      {/* 4. Motion (Lift & Retract) + Anti-Aliasing */}
-      <div className="space-y-2.5 pt-2 border-t border-slate-800/80">
-        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-          <ArrowUpDown className="w-3.5 h-3.5" /> Elevação & Retração (Z)
-        </div>
-
+      {/* 4. Motion (Lift & Retract) + Anti-Aliasing (Collapsible) */}
+      <CollapsibleSection
+        title="Movimento Z & Anti-Aliasing"
+        icon={<ArrowUpDown className="w-3.5 h-3.5" />}
+        badge={`${printSettings.liftDistanceMm}mm • ${printSettings.antiAliasingLevel}x AA`}
+        defaultOpen={false}
+        accent="sky"
+      >
         <div className="grid grid-cols-3 gap-1.5">
           <div>
             <label className="text-[10px] text-slate-400 block mb-1">Elevação (mm)</label>
@@ -467,7 +470,7 @@ export const PrinterTab: React.FC<PrinterTabProps> = ({ activeMetrics }) => {
               max={15}
               value={printSettings.liftDistanceMm}
               onChange={(e) => updatePrintSettings({ liftDistanceMm: Number(e.target.value) })}
-              className="w-full px-2 py-1 rounded bg-slate-900 border border-slate-800 text-xs text-slate-100"
+              className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-800 text-xs text-slate-100"
             />
           </div>
           <div>
@@ -479,7 +482,7 @@ export const PrinterTab: React.FC<PrinterTabProps> = ({ activeMetrics }) => {
               max={300}
               value={printSettings.liftSpeedMmMin}
               onChange={(e) => updatePrintSettings({ liftSpeedMmMin: Number(e.target.value) })}
-              className="w-full px-2 py-1 rounded bg-slate-900 border border-slate-800 text-xs text-slate-100"
+              className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-800 text-xs text-slate-100"
             />
           </div>
           <div>
@@ -491,7 +494,7 @@ export const PrinterTab: React.FC<PrinterTabProps> = ({ activeMetrics }) => {
               max={400}
               value={printSettings.retractSpeedMmMin}
               onChange={(e) => updatePrintSettings({ retractSpeedMmMin: Number(e.target.value) })}
-              className="w-full px-2 py-1 rounded bg-slate-900 border border-slate-800 text-xs text-slate-100"
+              className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-800 text-xs text-slate-100"
             />
           </div>
         </div>
@@ -508,7 +511,7 @@ export const PrinterTab: React.FC<PrinterTabProps> = ({ activeMetrics }) => {
                 className={`py-1.5 rounded-md text-xs font-semibold border transition cursor-pointer ${
                   printSettings.antiAliasingLevel === aa
                     ? 'bg-sky-500/20 border-sky-400/60 text-sky-200'
-                    : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200'
+                    : 'bg-slate-950/70 border-slate-800 text-slate-400 hover:text-slate-200'
                 }`}
               >
                 {aa === 1 ? 'OFF (1x)' : `${aa}x AA`}
@@ -518,7 +521,7 @@ export const PrinterTab: React.FC<PrinterTabProps> = ({ activeMetrics }) => {
         </div>
 
         {activeMetrics && (
-          <div className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800 text-[11px] text-slate-400 space-y-1">
+          <div className="p-2 rounded-lg bg-slate-950/70 border border-slate-800 text-[11px] text-slate-400 space-y-1">
             <div className="flex justify-between">
               <span>Camadas ({activeMetrics.plateName}):</span>
               <span className="text-slate-200 font-mono">{activeMetrics.layerCount}</span>
@@ -531,7 +534,7 @@ export const PrinterTab: React.FC<PrinterTabProps> = ({ activeMetrics }) => {
             </div>
           </div>
         )}
-      </div>
+      </CollapsibleSection>
     </div>
   );
 };

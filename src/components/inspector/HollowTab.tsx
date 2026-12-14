@@ -1,7 +1,8 @@
 import React from 'react';
-import { CircleDashed, CircleDot, Eye, RotateCcw } from 'lucide-react';
+import { CircleDashed, CircleDot, RotateCcw } from 'lucide-react';
 import { useSlicerStore } from '../../store/useSlicerStore';
 import { ModelInstance } from '../../types/slicer';
+import { CollapsibleSection } from './CollapsibleSection';
 
 interface HollowTabProps {
   selectedModel: ModelInstance | null;
@@ -9,15 +10,11 @@ interface HollowTabProps {
 
 export const HollowTab: React.FC<HollowTabProps> = ({ selectedModel }) => {
   const activeTool = useSlicerStore((s) => s.activeTool);
-  const xrayMode = useSlicerStore((s) => s.xrayMode);
-  const clippingPercent = useSlicerStore((s) => s.clippingPercent);
   const hollowWallMm = useSlicerStore((s) => s.hollowWallMm);
   const hollowQuality = useSlicerStore((s) => s.hollowQuality);
   const drainHoleDiameterMm = useSlicerStore((s) => s.drainHoleDiameterMm);
 
   const setActiveTool = useSlicerStore((s) => s.setActiveTool);
-  const toggleXrayMode = useSlicerStore((s) => s.toggleXrayMode);
-  const setClippingPercent = useSlicerStore((s) => s.setClippingPercent);
   const setHollowParams = useSlicerStore((s) => s.setHollowParams);
   const hollowSelectedModel = useSlicerStore((s) => s.hollowSelectedModel);
   const restoreSelectedModelSolid = useSlicerStore((s) => s.restoreSelectedModelSolid);
@@ -36,7 +33,7 @@ export const HollowTab: React.FC<HollowTabProps> = ({ selectedModel }) => {
   );
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-2.5">
       <div className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 flex items-center justify-between">
         <div>
           <div className="text-xs font-semibold text-white truncate max-w-[190px]">
@@ -60,10 +57,16 @@ export const HollowTab: React.FC<HollowTabProps> = ({ selectedModel }) => {
         )}
       </div>
 
-      {/* Wall Thickness & Quality */}
-      <div className="space-y-2.5">
+      {/* Hollow Action */}
+      <CollapsibleSection
+        title="Vazar Peça (Oca)"
+        icon={<CircleDashed className="w-3.5 h-3.5" />}
+        badge={`${hollowWallMm.toFixed(1)} mm`}
+        defaultOpen={true}
+        accent="violet"
+      >
         <div>
-          <div className="flex justify-between text-xs mb-1">
+          <div className="flex justify-between text-[11px] mb-1">
             <span className="text-slate-400">Espessura da Parede</span>
             <span className="text-slate-200 font-mono">{hollowWallMm.toFixed(1)} mm</span>
           </div>
@@ -79,7 +82,7 @@ export const HollowTab: React.FC<HollowTabProps> = ({ selectedModel }) => {
         </div>
 
         <div>
-          <label className="text-[11px] text-slate-400 block mb-1.5">
+          <label className="text-[10px] text-slate-400 block mb-1">
             Precisão da Cavidade Interna
           </label>
           <div className="grid grid-cols-3 gap-1.5">
@@ -93,10 +96,10 @@ export const HollowTab: React.FC<HollowTabProps> = ({ selectedModel }) => {
               <button
                 key={q}
                 onClick={() => setHollowParams({ hollowQuality: q })}
-                className={`py-1.5 rounded-md text-[11px] font-medium border transition cursor-pointer ${
+                className={`py-1 rounded-md text-[11px] font-medium border transition cursor-pointer ${
                   hollowQuality === q
                     ? 'bg-violet-500/20 border-violet-400/60 text-violet-200'
-                    : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200'
+                    : 'bg-slate-950/70 border-slate-800 text-slate-400 hover:text-slate-200'
                 }`}
               >
                 {lbl}
@@ -104,64 +107,55 @@ export const HollowTab: React.FC<HollowTabProps> = ({ selectedModel }) => {
             ))}
           </div>
         </div>
-      </div>
 
-      {/* Hollow Actions */}
-      <div className="space-y-2">
         <button
           onClick={hollowSelectedModel}
-          className="w-full py-2.5 px-3 rounded-lg bg-gradient-to-r from-violet-500 to-fuchsia-500 hover:from-violet-400 hover:to-fuchsia-400 text-slate-950 font-semibold text-xs flex items-center justify-center gap-2 shadow-lg shadow-violet-500/15 transition cursor-pointer"
+          className="w-full py-2 px-3 rounded-lg bg-gradient-to-r from-violet-500 to-fuchsia-500 hover:from-violet-400 hover:to-fuchsia-400 text-slate-950 font-semibold text-xs flex items-center justify-center gap-2 shadow-lg shadow-violet-500/15 transition cursor-pointer"
         >
           <CircleDashed className="w-4 h-4" />
           {selectedModel.hollow.enabled ? 'Re-vazar com Nova Espessura' : 'Vazar Peça'}
         </button>
 
         {selectedModel.hollow.enabled && (
-          <button
-            onClick={restoreSelectedModelSolid}
-            className="w-full py-1.5 px-2 rounded-md bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 text-[11px] font-medium flex items-center justify-center gap-1.5 transition cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" /> Restaurar Sólido Original
-          </button>
-        )}
-      </div>
+          <>
+            <button
+              onClick={restoreSelectedModelSolid}
+              className="w-full py-1.5 px-2 rounded-md bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 text-[11px] font-medium flex items-center justify-center gap-1.5 transition cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" /> Restaurar Sólido Original
+            </button>
 
-      {selectedModel.hollow.enabled && (
-        <div className="p-2.5 rounded-lg bg-violet-500/10 border border-violet-500/30 text-[11px] text-slate-300 space-y-1">
-          <div className="flex justify-between">
-            <span>Volume sólido original:</span>
-            <span className="font-mono">
-              {((selectedModel.originalVolumeMm3 * scaleVolFactor) / 1000).toFixed(2)} mL
-            </span>
-          </div>
-          <div className="flex justify-between">
-            <span>Volume vazado atual:</span>
-            <span className="font-mono text-violet-200">
-              {((selectedModel.baseVolumeMm3 * scaleVolFactor) / 1000).toFixed(2)} mL
-            </span>
-          </div>
-          <div className="flex justify-between font-semibold text-emerald-300">
-            <span>Resina economizada:</span>
-            <span className="font-mono">
-              -{((selectedModel.hollow.savedVolumeMm3 * scaleVolFactor) / 1000).toFixed(2)} mL
-            </span>
-          </div>
-        </div>
-      )}
+            <div className="p-2 rounded-lg bg-violet-500/10 border border-violet-500/30 text-[11px] text-slate-300 space-y-0.5">
+              <div className="flex justify-between">
+                <span>Sólido → Vazado:</span>
+                <span className="font-mono">
+                  {((selectedModel.originalVolumeMm3 * scaleVolFactor) / 1000).toFixed(1)} →{' '}
+                  <span className="text-violet-200">
+                    {((selectedModel.baseVolumeMm3 * scaleVolFactor) / 1000).toFixed(1)} mL
+                  </span>
+                </span>
+              </div>
+              <div className="flex justify-between font-semibold text-emerald-300">
+                <span>Economia:</span>
+                <span className="font-mono">
+                  -{((selectedModel.hollow.savedVolumeMm3 * scaleVolFactor) / 1000).toFixed(1)} mL
+                </span>
+              </div>
+            </div>
+          </>
+        )}
+      </CollapsibleSection>
 
       {/* Drain Holes */}
-      <div className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800 space-y-2.5">
-        <div className="flex items-center justify-between">
-          <span className="text-[11px] font-semibold text-slate-200 flex items-center gap-1.5">
-            <CircleDot className="w-3.5 h-3.5 text-amber-400" /> Furos de Drenagem
-          </span>
-          <span className="text-[10px] text-slate-400">
-            {selectedModel.drainHoles.length} furo(s)
-          </span>
-        </div>
-
+      <CollapsibleSection
+        title="Furos de Drenagem"
+        icon={<CircleDot className="w-3.5 h-3.5" />}
+        badge={`${selectedModel.drainHoles.length} furo(s)`}
+        defaultOpen={true}
+        accent="amber"
+      >
         <div>
-          <div className="flex justify-between text-xs mb-1">
+          <div className="flex justify-between text-[11px] mb-1">
             <span className="text-slate-400">Diâmetro do Furo</span>
             <span className="text-slate-200 font-mono">Ø {drainHoleDiameterMm.toFixed(1)} mm</span>
           </div>
@@ -176,7 +170,7 @@ export const HollowTab: React.FC<HollowTabProps> = ({ selectedModel }) => {
           />
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 gap-1.5">
           <button
             onClick={() => setActiveTool(activeTool === 'add-hole' ? 'select' : 'add-hole')}
             className={`py-1.5 px-2 rounded-md text-xs font-medium flex items-center justify-center gap-1.5 transition cursor-pointer ${
@@ -192,47 +186,17 @@ export const HollowTab: React.FC<HollowTabProps> = ({ selectedModel }) => {
           <button
             onClick={clearDrainHolesSelectedModel}
             disabled={selectedModel.drainHoles.length === 0}
-            className="py-1.5 px-2 rounded-md bg-slate-900 hover:bg-rose-500/20 hover:text-rose-300 disabled:opacity-35 border border-slate-800 text-slate-400 text-xs font-medium transition cursor-pointer"
+            className="py-1.5 px-2 rounded-md bg-slate-950 hover:bg-rose-500/20 hover:text-rose-300 disabled:opacity-35 border border-slate-800 text-slate-400 text-xs font-medium transition cursor-pointer"
           >
             Limpar Furos
           </button>
         </div>
-      </div>
 
-      {/* Internal Inspection: Cutaway Plane + X-Ray */}
-      <div className="p-2.5 rounded-lg bg-slate-900/70 border border-slate-800 space-y-2.5">
-        <div className="flex items-center justify-between">
-          <span className="text-[11px] font-semibold text-slate-200 flex items-center gap-1.5">
-            <Eye className="w-3.5 h-3.5 text-sky-400" /> Inspeção Interna
-          </span>
-          <button
-            onClick={toggleXrayMode}
-            className={`px-2 py-0.5 rounded text-[10px] font-medium transition cursor-pointer ${
-              xrayMode
-                ? 'bg-sky-500/25 text-sky-200 border border-sky-400/50'
-                : 'bg-slate-800 text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Raio-X: {xrayMode ? 'ON' : 'OFF'}
-          </button>
-        </div>
-
-        <div>
-          <div className="flex justify-between text-xs mb-1">
-            <span className="text-slate-400">Corte Horizontal (Z)</span>
-            <span className="text-slate-200 font-mono">{clippingPercent}%</span>
-          </div>
-          <input
-            type="range"
-            min={10}
-            max={100}
-            step={2}
-            value={clippingPercent}
-            onChange={(e) => setClippingPercent(Number(e.target.value))}
-            className="w-full accent-sky-500"
-          />
-        </div>
-      </div>
+        <p className="text-[10px] text-slate-500 leading-relaxed">
+          Use <strong>Raio-X</strong> (dock inferior) e a barra <strong>CAMADA</strong> na tela 3D
+          para inspecionar a cavidade interna.
+        </p>
+      </CollapsibleSection>
     </div>
   );
 };

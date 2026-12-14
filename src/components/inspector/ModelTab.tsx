@@ -9,12 +9,14 @@ import {
   Unlock,
   Ruler,
   Layers,
+  Paintbrush,
 } from 'lucide-react';
 import { useSlicerStore } from '../../store/useSlicerStore';
 import { computeModelWorldBounds } from '../../engine/nestingEngine';
 import { computeAssemblyStats } from '../../engine/assemblyEngine';
 import { ModelInstance } from '../../types/slicer';
 import { PaintSplitCard } from './PaintSplitCard';
+import { CollapsibleSection } from './CollapsibleSection';
 
 interface ModelTabProps {
   selectedModel: ModelInstance | null;
@@ -445,17 +447,24 @@ export const ModelTab: React.FC<ModelTabProps> = ({ selectedModel, totalModelCou
             </div>
           )}
 
-          {/* Paint-to-Split Card */}
-          <PaintSplitCard selectedModel={selectedModel} />
+          {/* Paint-to-Split Card (Collapsible) */}
+          <CollapsibleSection
+            title="Pintar & Dividir Partes (P)"
+            icon={<Paintbrush className="w-3.5 h-3.5" />}
+            defaultOpen={false}
+            accent="fuchsia"
+          >
+            <PaintSplitCard selectedModel={selectedModel} />
+          </CollapsibleSection>
 
-          {/* Cut & Key */}
-          <div className="p-2.5 rounded-lg bg-slate-900/75 border border-slate-800 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-slate-200 flex items-center gap-1.5">
-                <Scissors className="w-3.5 h-3.5 text-fuchsia-400" /> Corte com Pino (Cut & Key)
-              </span>
-              <span className="text-[11px] font-mono text-fuchsia-300">{cutPercent}%</span>
-            </div>
+          {/* Cut & Key (Collapsible) */}
+          <CollapsibleSection
+            title="Corte com Pino (Cut & Key)"
+            icon={<Scissors className="w-3.5 h-3.5" />}
+            badge={`${cutPercent}%`}
+            defaultOpen={false}
+            accent="fuchsia"
+          >
             <input
               type="range"
               min={20}
@@ -489,7 +498,7 @@ export const ModelTab: React.FC<ModelTabProps> = ({ selectedModel, totalModelCou
             >
               <Scissors className="w-3.5 h-3.5" /> Dividir Peça Agora
             </button>
-          </div>
+          </CollapsibleSection>
 
           {/* Move to another plate */}
           {plates.length > 1 && (
