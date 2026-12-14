@@ -274,8 +274,8 @@ export function generateSmartSupportsForPlate(
   const modelWeightBoost = new Map<string, number>();
 
   const criticalCos = -Math.cos((settings.overhangAngleDeg * Math.PI) / 180);
-  // Tighter spatial spacing so sharp rims & overhang spans never get skipped
-  const spacingMm = 6.8 - settings.density * 4.4;
+  // Expressive spacing range driven directly by density (20% -> 7.4mm, 60% -> 4.5mm, 80% -> 3.0mm, 100% -> 1.6mm)
+  const spacingMm = Math.max(1.4, 8.8 - settings.density * 7.2);
 
   const hitOuter = { point: new THREE.Vector3(), distance: 0, faceIndex: 0 };
 
@@ -504,19 +504,19 @@ export function generateSmartSupportsForPlate(
   // Sort by priority (islands first, then sharpest/lowest overhangs)
   rawCandidates.sort((a, b) => b.priority - a.priority);
 
-  // Poisson-like spatial thinning: TRUE islands are NEVER thinned out by overhangs,
-  // only deduplicated against other islands within 1.1mm!
+  // Poisson-like spatial thinning: scales cleanly with user's Density slider (no artificial 3mm floor!)
+  const maxSupportsCap = Math.round(320 + settings.density * 480);
   const selected: CandidatePoint[] = [];
   for (const cand of rawCandidates) {
     const isSteepRed = cand.normal.y < -0.78;
     const wBoost = modelWeightBoost.get(cand.modelId) ?? 1.0;
     const minDist = cand.isIsland
-      ? 2.2
+      ? Math.max(1.2, Math.min(2.8, spacingMm * 0.55))
       : cand.loadClass === 'heavy' && wBoost > 1.05
-      ? Math.max(2.5, spacingMm * 0.72)
+      ? Math.max(1.2, spacingMm * 0.65)
       : isSteepRed
-      ? Math.max(3.0, spacingMm * 0.82)
-      : spacingMm * 1.15;
+      ? Math.max(1.3, spacingMm * 0.78)
+      : Math.max(1.5, spacingMm);
     let tooClose = false;
     for (const s of selected) {
       if (cand.isIsland && !s.isIsland) continue;
@@ -532,7 +532,7 @@ export function generateSmartSupportsForPlate(
     if (!tooClose) {
       selected.push(cand);
     }
-    if (selected.length >= 460) break; // supports large/detailed meshes without starving upper overhangs
+    if (selected.length >= maxSupportsCap) break;
   }
 
   // Build tip endpoints with adaptive micro-tips (minimal contact area on light zones!)
@@ -547,16 +547,16 @@ export function generateSmartSupportsForPlate(
 
   const pendingTips: PendingTip[] = [];
   for (const cand of selected) {
-    // Load-aware adaptive tip sizing:
+    // Load-aware adaptive tip sizing directly proportional to user's tipDiameterMm:
     // - Solid / heavy models automatically reinforce bottom/medium anchors to resist FEP peel force
-    // - Upper/delicate zones keep fine tips (~0.24-0.28mm) for easy removal & minimal marks
+    // - Upper/delicate zones keep fine tips for easy removal & minimal marks
     const wBoost = modelWeightBoost.get(cand.modelId) ?? 1.0;
     const tipDiameter =
       cand.loadClass === 'heavy'
-        ? Math.min(0.78, Math.max(0.45, settings.tipDiameterMm * 1.25) * wBoost)
+        ? Math.min(1.1, Math.max(settings.tipDiameterMm, settings.tipDiameterMm * 1.25 * wBoost))
         : cand.loadClass === 'medium'
-        ? Math.min(0.58, Math.max(0.32, settings.tipDiameterMm * 0.95) * (1 + (wBoost - 1) * 0.55))
-        : Math.max(0.24, settings.tipDiameterMm * 0.72);
+        ? Math.min(0.9, settings.tipDiameterMm * 0.95 * (1 + (wBoost - 1) * 0.5))
+        : Math.max(0.2, settings.tipDiameterMm * 0.72);
     const tipRadius = tipDiameter / 2;
 
     const branchDiameter =

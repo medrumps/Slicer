@@ -130,7 +130,12 @@ export const SupportsTab: React.FC<SupportsTabProps> = ({ activePlate }) => {
       <div className="space-y-3">
         <div>
           <div className="flex justify-between text-xs mb-1">
-            <span className="text-slate-400">Ângulo de Overhang</span>
+            <span
+              className="text-slate-400"
+              title="Maior ângulo = suporta paredes mais inclinadas; menor ângulo = apenas regiões mais horizontais"
+            >
+              Ângulo de Overhang
+            </span>
             <span className="text-slate-200 font-mono">{supportSettings.overhangAngleDeg}°</span>
           </div>
           <input
@@ -142,6 +147,10 @@ export const SupportsTab: React.FC<SupportsTabProps> = ({ activePlate }) => {
             onChange={(e) => updateSupportSettings({ overhangAngleDeg: Number(e.target.value) })}
             className="w-full accent-emerald-500"
           />
+          <div className="flex justify-between text-[10px] text-slate-500 mt-0.5">
+            <span>25° (só plano)</span>
+            <span>65° (mais paredes)</span>
+          </div>
         </div>
 
         <div>
