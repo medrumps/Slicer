@@ -144,11 +144,11 @@ const STEPS: TutorialStep[] = [
         detail: 'Ajuste altura de camada, exposição normal/base, camadas base e velocidades de elevação.',
       },
       {
-        label: 'Tempo Realista & Fluxo Multi-Placas',
-        detail: 'O tempo já calcula aceleração real do motor Z. Clique no resumo consolidado no topo direito para expandir cada placa.',
+        label: 'Calculadora de Custos & Venda (Aba Custos)',
+        detail: 'Calcula material, energia, manutenção, falhas, retorno da máquina, pintura/3D e valor de venda com botão de copiar orçamento!',
       },
     ],
-    tip: 'O resumo consolidado no topo direito soma resina, tempo e custo de todas as placas do projeto.',
+    tip: 'O resumo consolidado no topo direito soma resina, tempo e valor de venda de todas as placas — clique em "Venda" para abrir a calculadora.',
   },
   {
     id: 'slice',

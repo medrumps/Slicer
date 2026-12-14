@@ -14,6 +14,7 @@
 - **Mover entre Placas em 1 Clique:** menu rápido **`Mover p/ Placa...`** no topo do viewport 3D (com opção `+ Criar Nova Placa`) que move uma ou várias peças sem sobrepor as existentes.
 - **Prévia da Figura Montada (*Ver Montada*):** reconstrói estátuas fatiadas usando as coordenadas originais dos STLs (com botão `Girar 90°` para STLs Y-up do ZBrush), exibe a altura final montada em mm e permite escalar todas as peças proporcionalmente juntas.
 - **Estimativa Realista de Tempo MSLA:** modelagem física trapezoidal de aceleração/desaceleração do motor de passo do eixo Z (`~3,5 mm/s²`), latência por camada do firmware Chitu/USB/LCD e tempo de homing/park.
+- **Calculadora Integrada de Custos & Preço de Venda (Aba `Custos`):** alimentada ao vivo pelo volume (mL) e tempo de impressão do projeto inteiro ou da placa ativa, calculando **material**, **energia (W × kWh)**, **taxa de manutenção (%)**, **média de falhas (%)**, **retorno de investimento da máquina (R\$/hora)**, **custos administrativos (Modelagem 3D, Pintura, Outros)**, **margem de lucro (%)**, **Valor de Produção**, **Valor de Venda** e **Lucro Líquido Estimado**, com salvamento automático no `localStorage` e botão **Copiar Orçamento**.
 - **23 Impressoras + Perfis de Resina Personalizados:** inclui Creality (LD-002H padrão com resina **Acqua Art**, Halot-One, Halot-Mage 8K/Pro/14K), Elegoo, Anycubic, Phrozen e Uniformation, além de cadastro de impressoras e resinas customizadas salvas no `localStorage`.
 
 ### 2. Importação Nativa `.STL`, `.OBJ` e `.CHITUBOX` + Drag-and-Drop

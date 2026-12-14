@@ -1,14 +1,29 @@
 import React, { useMemo, useState } from 'react';
-import { Sparkles, CircleDashed, Box, Printer, PanelRightOpen } from 'lucide-react';
+import {
+  Sparkles,
+  CircleDashed,
+  Box,
+  Printer,
+  PanelRightOpen,
+  DollarSign,
+} from 'lucide-react';
 import { useSlicerStore } from '../store/useSlicerStore';
 import { calculatePlateMetrics } from '../engine/metrics';
+import {
+  calculatePricing,
+  DEFAULT_PRICING_CONFIG,
+  loadPricingConfig,
+  PricingConfig,
+  savePricingConfig,
+} from '../engine/pricingEngine';
 import { ConsolidatedSummary } from './inspector/ConsolidatedSummary';
 import { SupportsTab } from './inspector/SupportsTab';
 import { HollowTab } from './inspector/HollowTab';
 import { ModelTab } from './inspector/ModelTab';
 import { PrinterTab } from './inspector/PrinterTab';
+import { CostsTab } from './inspector/CostsTab';
 
-type InspectorTab = 'supports' | 'hollow' | 'model' | 'printer';
+type InspectorTab = 'supports' | 'hollow' | 'model' | 'printer' | 'costs';
 
 const TABS: {
   id: InspectorTab;
@@ -45,11 +60,33 @@ const TABS: {
     activeText: 'text-amber-300',
     icon: <Printer className="w-3.5 h-3.5" />,
   },
+  {
+    id: 'costs',
+    label: 'Custos',
+    activeBorder: 'border-lime-400 bg-lime-500/5',
+    activeText: 'text-lime-300',
+    icon: <DollarSign className="w-3.5 h-3.5" />,
+  },
 ];
 
 export const RightPanel: React.FC = () => {
   const [tab, setTab] = useState<InspectorTab>('supports');
   const [collapsed, setCollapsed] = useState(false);
+  const [pricingConfig, setPricingConfig] = useState<PricingConfig>(() => loadPricingConfig());
+
+  const handleUpdatePricing = (patch: Partial<PricingConfig>) => {
+    setPricingConfig((prev) => {
+      const next = { ...prev, ...patch };
+      savePricingConfig(next);
+      return next;
+    });
+  };
+
+  const handleResetPricing = () => {
+    const fresh = { ...DEFAULT_PRICING_CONFIG };
+    savePricingConfig(fresh);
+    setPricingConfig(fresh);
+  };
 
   const printer = useSlicerStore((s) => s.printer);
   const printSettings = useSlicerStore((s) => s.printSettings);
@@ -84,6 +121,17 @@ export const RightPanel: React.FC = () => {
   );
 
   const activeMetrics = allMetrics.find((m) => m.plateId === activePlateId);
+
+  const projectPricing = useMemo(
+    () =>
+      calculatePricing(
+        totals.totalVolumeMl,
+        totals.estimatedTimeSec,
+        pricingConfig,
+        printSettings.resinPricePerLiter
+      ),
+    [totals.totalVolumeMl, totals.estimatedTimeSec, pricingConfig, printSettings.resinPricePerLiter]
+  );
 
   if (collapsed) {
     return (
@@ -127,24 +175,30 @@ export const RightPanel: React.FC = () => {
       <ConsolidatedSummary
         allMetrics={allMetrics}
         activePlateId={activePlateId}
-        totals={totals}
+        totals={{
+          ...totals,
+          estimatedCost: projectPricing.productionTotal,
+          salePrice: projectPricing.salePrice,
+        }}
         onSelectPlate={setActivePlate}
         onCollapsePanel={() => setCollapsed(true)}
+        onOpenCosts={() => setTab('costs')}
       />
 
       {/* Inspector Tabs */}
-      <div className="grid grid-cols-4 border-b border-slate-800 bg-[#121622] text-[11px] font-medium">
+      <div className="grid grid-cols-5 border-b border-slate-800 bg-[#121622] text-[10px] font-medium">
         {TABS.map((t) => (
           <button
             key={t.id}
             onClick={() => setTab(t.id)}
-            className={`py-2 flex items-center justify-center gap-1 border-b-2 transition cursor-pointer ${
+            className={`py-2 flex flex-col items-center justify-center gap-0.5 border-b-2 transition cursor-pointer ${
               tab === t.id
                 ? `${t.activeBorder} ${t.activeText}`
                 : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
-            {t.icon} {t.label}
+            {t.icon}
+            <span>{t.label}</span>
           </button>
         ))}
       </div>
@@ -159,6 +213,17 @@ export const RightPanel: React.FC = () => {
           <ModelTab selectedModel={selectedModel} totalModelCount={totals.modelCount} />
         )}
         {tab === 'printer' && <PrinterTab activeMetrics={activeMetrics} />}
+        {tab === 'costs' && (
+          <CostsTab
+            activeMetrics={activeMetrics}
+            totals={totals}
+            platesCount={plates.length}
+            printerResinPricePerLiter={printSettings.resinPricePerLiter}
+            pricingConfig={pricingConfig}
+            onUpdatePricing={handleUpdatePricing}
+            onResetPricing={handleResetPricing}
+          />
+        )}
       </div>
     </aside>
   );

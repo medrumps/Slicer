@@ -17,11 +17,13 @@ interface ConsolidatedSummaryProps {
   totals: {
     totalVolumeMl: number;
     estimatedCost: number;
+    salePrice?: number;
     estimatedTimeSec: number;
     modelCount: number;
   };
   onSelectPlate: (plateId: string) => void;
   onCollapsePanel: () => void;
+  onOpenCosts?: () => void;
 }
 
 export const ConsolidatedSummary: React.FC<ConsolidatedSummaryProps> = ({
@@ -30,6 +32,7 @@ export const ConsolidatedSummary: React.FC<ConsolidatedSummaryProps> = ({
   totals,
   onSelectPlate,
   onCollapsePanel,
+  onOpenCosts,
 }) => {
   const [expanded, setExpanded] = useState(false);
   const anyOob = allMetrics.some((m) => m.outOfBounds);
@@ -85,14 +88,23 @@ export const ConsolidatedSummary: React.FC<ConsolidatedSummaryProps> = ({
           </div>
         </div>
 
-        <div className="px-2 py-1.5 rounded-lg bg-slate-900/90 border border-slate-800">
-          <div className="flex items-center gap-1 text-[9px] text-slate-400">
-            <DollarSign className="w-2.5 h-2.5 text-amber-400" /> Custo
+        <button
+          type="button"
+          onClick={onOpenCosts}
+          title={
+            totals.salePrice != null
+              ? `Produção: R$ ${totals.estimatedCost.toFixed(2)} • Venda: R$ ${totals.salePrice.toFixed(2)} (clique para abrir Calculadora de Custos)`
+              : 'Abrir Calculadora de Custos e Venda'
+          }
+          className="px-2 py-1.5 rounded-lg bg-slate-900/90 hover:bg-slate-800/90 border border-slate-800 hover:border-lime-500/40 text-left transition cursor-pointer"
+        >
+          <div className="flex items-center gap-1 text-[9px] text-lime-300">
+            <DollarSign className="w-2.5 h-2.5 text-lime-400" /> Venda
           </div>
-          <div className="text-xs font-bold text-white tabular-nums">
-            R$ {totals.estimatedCost.toFixed(2)}
+          <div className="text-xs font-bold text-lime-200 tabular-nums">
+            R$ {(totals.salePrice ?? totals.estimatedCost).toFixed(2)}
           </div>
-        </div>
+        </button>
       </div>
 
       {/* Expandable Per-Plate breakdown */}
