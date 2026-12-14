@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Sliders,
   Plus,
@@ -8,6 +8,9 @@ import {
   ArrowUpDown,
   Save,
   X,
+  Share2,
+  Download,
+  Upload,
 } from 'lucide-react';
 import { useSlicerStore } from '../../store/useSlicerStore';
 import {
@@ -16,6 +19,10 @@ import {
   PRINTER_PRESETS,
   PrinterProfile,
 } from '../../types/slicer';
+import {
+  exportClassroomConfigJSON,
+  importClassroomConfigJSON,
+} from '../../engine/configPresetIO';
 import { CollapsibleSection } from './CollapsibleSection';
 
 interface PrinterTabProps {
@@ -36,6 +43,9 @@ export const PrinterTab: React.FC<PrinterTabProps> = ({ activeMetrics }) => {
   const saveCurrentAsResinProfile = useSlicerStore((s) => s.saveCurrentAsResinProfile);
   const deleteCustomResin = useSlicerStore((s) => s.deleteCustomResin);
   const updatePrintSettings = useSlicerStore((s) => s.updatePrintSettings);
+  const supportSettings = useSlicerStore((s) => s.supportSettings);
+  const setStatusMessage = useSlicerStore((s) => s.setStatusMessage);
+  const configFileRef = useRef<HTMLInputElement>(null);
 
   // Add Custom Printer inline form state
   const [showAddPrinter, setShowAddPrinter] = useState(false);
@@ -630,6 +640,73 @@ export const PrinterTab: React.FC<PrinterTabProps> = ({ activeMetrics }) => {
             </div>
           </div>
         )}
+      </CollapsibleSection>
+
+      {/* 5. Classroom / Studio Config Sharing (.json) */}
+      <CollapsibleSection
+        title="Perfil de Aula / Compartilhar (.json)"
+        icon={<Share2 className="w-3.5 h-3.5" />}
+        badge=".json"
+        defaultOpen={false}
+        accent="emerald"
+      >
+        <p className="text-[10px] text-slate-400 leading-relaxed">
+          Exporte suas configurações calibradas (impressora, resina, suportes e custos) em 1
+          arquivo leve para compartilhar com alunos ou colegas.
+        </p>
+        <input
+          ref={configFileRef}
+          type="file"
+          accept=".json"
+          className="hidden"
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (!file) return;
+            try {
+              const bundle = await importClassroomConfigJSON(file);
+              useSlicerStore.setState({
+                printer: bundle.printer,
+                customPrinters: bundle.customPrinters ?? customPrinters,
+                activeResinId: bundle.activeResinId ?? activeResinId,
+                customResins: bundle.customResins ?? customResins,
+                printSettings: bundle.printSettings,
+                supportSettings: bundle.supportSettings ?? supportSettings,
+                statusMessage: `Perfil de aula importado: ${bundle.printer.name} (suportes, resina e custos aplicados!)`,
+              });
+            } catch (err) {
+              setStatusMessage(
+                err instanceof Error ? err.message : 'Erro ao importar arquivo .json'
+              );
+            }
+          }}
+        />
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              exportClassroomConfigJSON({
+                printer,
+                customPrinters,
+                activeResinId,
+                customResins,
+                printSettings,
+                supportSettings,
+              });
+              setStatusMessage(`Perfil exportado (.json) para compartilhar com alunos!`);
+            }}
+            className="py-1.5 px-2 rounded-md bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer transition"
+          >
+            <Download className="w-3.5 h-3.5" /> Exportar (.json)
+          </button>
+          <button
+            type="button"
+            onClick={() => configFileRef.current?.click()}
+            className="py-1.5 px-2 rounded-md bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer transition"
+          >
+            <Upload className="w-3.5 h-3.5" /> Importar (.json)
+          </button>
+        </div>
       </CollapsibleSection>
     </div>
   );

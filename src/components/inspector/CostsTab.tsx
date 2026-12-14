@@ -11,7 +11,10 @@ import {
   Copy,
   Check,
   Receipt,
+  ImageDown,
+  FileText,
 } from 'lucide-react';
+import { downloadQuoteCardPNG, openPrintableQuotePDF } from '../../engine/quoteExporter';
 import {
   calculatePricing,
   DEFAULT_PRICING_CONFIG,
@@ -48,6 +51,56 @@ export const CostsTab: React.FC<CostsTabProps> = ({
 }) => {
   const [scope, setScope] = useState<'project' | 'plate'>('project');
   const [copiedQuote, setCopiedQuote] = useState(false);
+  const [studioName, setStudioName] = useState<string>(() => {
+    try {
+      return localStorage.getItem('resinflow_studio_name') || 'ResinFlow 3D Studio';
+    } catch {
+      return 'ResinFlow 3D Studio';
+    }
+  });
+  const [projectTitle, setProjectTitle] = useState<string>('Peça 3D em Resina');
+  const [includeInternalPdf, setIncludeInternalPdf] = useState<boolean>(false);
+
+  const handleStudioNameChange = (val: string) => {
+    setStudioName(val);
+    try {
+      localStorage.setItem('resinflow_studio_name', val);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const getScopeLabel = () =>
+    scope === 'plate' && activeMetrics
+      ? activeMetrics.plateName
+      : `Projeto Completo (${platesCount} ${platesCount === 1 ? 'placa' : 'placas'})`;
+
+  const handleExportPNG = async () => {
+    await downloadQuoteCardPNG({
+      studioName,
+      projectTitle,
+      scopeLabel: getScopeLabel(),
+      modelCount: scope === 'plate' && activeMetrics ? activeMetrics.modelCount : totals.modelCount,
+      platesCount,
+      printTimeSec,
+      pricing: result,
+      profitMarginPct: pricingConfig.profitMarginPct,
+    });
+  };
+
+  const handleExportPDF = () => {
+    openPrintableQuotePDF({
+      studioName,
+      projectTitle,
+      scopeLabel: getScopeLabel(),
+      modelCount: scope === 'plate' && activeMetrics ? activeMetrics.modelCount : totals.modelCount,
+      platesCount,
+      printTimeSec,
+      pricing: result,
+      profitMarginPct: pricingConfig.profitMarginPct,
+      includeInternalBreakdown: includeInternalPdf,
+    });
+  };
 
   const volumeMl =
     scope === 'plate' && activeMetrics ? activeMetrics.totalVolumeMl : totals.totalVolumeMl;
@@ -204,6 +257,55 @@ export const CostsTab: React.FC<CostsTabProps> = ({
             onChange={(e) => onUpdatePricing({ profitMarginPct: Number(e.target.value) })}
             className="w-full accent-emerald-400"
           />
+        </div>
+
+        {/* Export Quote Actions (WhatsApp PNG Card & Printable PDF) */}
+        <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
+          <div className="grid grid-cols-2 gap-1.5">
+            <input
+              type="text"
+              value={studioName}
+              onChange={(e) => handleStudioNameChange(e.target.value)}
+              placeholder="Nome do Estúdio"
+              title="Seu nome ou estúdio (salvo automaticamente)"
+              className="px-2 py-1 rounded bg-slate-950/90 border border-slate-700 text-[10px] text-slate-200 placeholder-slate-500"
+            />
+            <input
+              type="text"
+              value={projectTitle}
+              onChange={(e) => setProjectTitle(e.target.value)}
+              placeholder="Nome do Projeto"
+              title="Título do projeto exibido no orçamento"
+              className="px-2 py-1 rounded bg-slate-950/90 border border-slate-700 text-[10px] text-slate-200 placeholder-slate-500"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={handleExportPNG}
+              title="Baixar Card PNG (900x1120) com foto 3D da peça e preço final pronto para WhatsApp"
+              className="flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-[11px] font-semibold text-emerald-200 cursor-pointer transition"
+            >
+              <ImageDown className="w-3.5 h-3.5" /> Card WhatsApp
+            </button>
+            <button
+              type="button"
+              onClick={handleExportPDF}
+              title="Abrir orçamento A4 formatado para salvar em PDF ou imprimir"
+              className="flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/50 text-[11px] font-semibold text-sky-200 cursor-pointer transition"
+            >
+              <FileText className="w-3.5 h-3.5" /> Gerar PDF
+            </button>
+          </div>
+          <label className="flex items-center gap-1.5 text-[10px] text-slate-400 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={includeInternalPdf}
+              onChange={(e) => setIncludeInternalPdf(e.target.checked)}
+              className="accent-sky-400"
+            />
+            Incluir detalhamento interno de custos e margem no PDF
+          </label>
         </div>
       </div>
 

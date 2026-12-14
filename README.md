@@ -10,12 +10,14 @@
 
 ### 1. Workflow Multi-Placas, Copiar/Colar & Cálculo Realista
 - **Múltiplas Placas no Mesmo Projeto:** organize peças em quantas mesas precisar, com **Visão Geral 3D** lado a lado e **Resumo Consolidado** expansível (resina em mL, tempo total e custo em R\$).
-- **Copiar & Colar (`Ctrl+C` / `Ctrl+V` / `Ctrl+D`):** replique uma ou várias peças selecionadas para encher uma placa inteira automaticamente em espaços livres sem sobreposição — ou cole direto em outra placa!
-- **Mover entre Placas em 1 Clique:** menu rápido **`Mover p/ Placa...`** no topo do viewport 3D (com opção `+ Criar Nova Placa`) que move uma ou várias peças sem sobrepor as existentes.
+- **Copiar & Colar (`Ctrl+C` / `Ctrl+V` / `Ctrl+D`) com Clonagem de Suportes:** replique uma ou várias peças selecionadas para encher uma placa inteira automaticamente em espaços livres sem sobreposição — **já clonando suportes, troncos e travas** junto com a peça!
+- **Mover entre Placas em 1 Clique:** menu rápido **`Mover p/ Placa...`** no topo do viewport 3D (com opção `+ Criar Nova Placa`) que move peças (preservando seus suportes) sem sobrepor as existentes.
+- **Empacotamento Compacto MABB + MaxRects 2D:** otimiza o ângulo horizontal (12 rotações) e encaixa peças no menor espaço possível da mesa (`Mágica` e `Organizar`), aproveitando cada milímetro.
+- **Régua 3D de Distância (`L`) & Reparo Automático de Malha:** meça distâncias exatas em milímetros entre quaisquer dois pontos da peça (para conferir encaixes e escala) e clique em **`Analisar & Reparar Malha`** na aba `Modelo` para corrigir normais invertidas, faces degeneradas e buracos de STLs quebrados.
 - **Prévia da Figura Montada (*Ver Montada*):** reconstrói estátuas fatiadas usando as coordenadas originais dos STLs (com botão `Girar 90°` para STLs Y-up do ZBrush), exibe a altura final montada em mm e permite escalar todas as peças proporcionalmente juntas.
-- **Estimativa Realista de Tempo MSLA:** modelagem física trapezoidal de aceleração/desaceleração do motor de passo do eixo Z (`~3,5 mm/s²`), latência por camada do firmware Chitu/USB/LCD e tempo de homing/park.
-- **Calculadora Integrada de Custos & Preço de Venda (Aba `Custos`):** alimentada ao vivo pelo volume (mL) e tempo de impressão do projeto inteiro ou da placa ativa, calculando **material**, **energia (W × kWh)**, **taxa de manutenção (%)**, **média de falhas (%)**, **retorno de investimento da máquina (R\$/hora)**, **custos administrativos (Modelagem 3D, Pintura, Outros)**, **margem de lucro (%)**, **Valor de Produção**, **Valor de Venda** e **Lucro Líquido Estimado**, com salvamento automático no `localStorage` e botão **Copiar Orçamento**.
-- **23 Impressoras + Perfis de Resina Personalizados:** inclui Creality (LD-002H padrão com resina **Acqua Art**, Halot-One, Halot-Mage 8K/Pro/14K), Elegoo, Anycubic, Phrozen e Uniformation, além de cadastro de impressoras e resinas customizadas salvas no `localStorage`.
+- **Estimativa Realista de Tempo MSLA:** modelagem física trapezoidal de aceleração/desaceleração do motor de passo do eixo Z (`~3,5 mm/s²`), suporte a **TSMC (Movimento em 2 Estágios)**, latência por camada do firmware Chitu/USB/LCD e tempo de homing/park.
+- **Calculadora de Custos & Exportação de Orçamento (Aba `Custos`):** alimentada ao vivo pelo volume (mL) e tempo de impressão do projeto inteiro ou da placa ativa, calculando **material**, **energia (W × kWh)**, **taxa de manutenção (%)**, **média de falhas (%)**, **retorno de investimento da máquina (R\$/hora)**, **custos administrativos (Modelagem 3D, Pintura, Outros)**, **margem de lucro (%)**, **Valor de Produção**, **Valor de Venda** e **Lucro Líquido Estimado**, com botões **Copiar**, **Card WhatsApp (PNG 900×1120 com foto 3D e preço final limpo)** e **Gerar PDF (A4)**.
+- **23 Impressoras + Perfis de Resina + Perfil de Aula (`.json`):** inclui Creality (LD-002H padrão com resina **Acqua Art**, Halot-One, Halot-Mage 8K/Pro/14K), Elegoo, Anycubic, Phrozen e Uniformation, cadastro customizado salvo no `localStorage`, e botões **Exportar / Importar Perfil de Aula (`.json`)** na aba `Impr.` para compartilhar toda a calibração (impressora, resina, suportes e custos) com alunos e colegas em 1 clique.
 
 ### 2. Importação Nativa `.STL`, `.OBJ` e `.CHITUBOX` + Drag-and-Drop
 - **Arraste e Solte em Qualquer Lugar da Janela:** proteção global contra navegação acidental e overlay sem flicker (`pointer-events-none`).
@@ -46,10 +48,10 @@
 - **Pintar & Dividir Partes (`P`):** pincel 3D, **Auto-Pintar** por regiões, unificação de regiões selecionadas e divisão em múltiplas peças fechadas (tampadas).
 - **Corte com Pino de Encaixe (*Cut & Key*):** divide peças grandes horizontalmente já criando pino + encaixe (`+0,25 mm` de folga) e enviando a metade superior para nova placa.
 
-### 6. Fatiador GPU & Exportação Nativa `.ctb` v3
-- **Fatiamento Camada a Camada na GPU (WebGL Stencil):** fatia modelos, cavidades vazadas, furos e suportes (com penetração real) com **Anti-Aliasing GPU (`1x / 2x / 4x`)**.
-- **Diagnóstico Pós-Fatiamento (estilo UVtools):** detecta **Ilhas** (vermelho) com botão **Suportar Todas as Ilhas** em 1 clique e **Ventosas** (roxo).
-- **Exportador Binário `.ctb` v3 (compatível com UVtools / ChiTuBox / Creality LD-002H):** cabeçalho oficial de 112 bytes, `SlicerInfo`, `LayerDefEx` (84B/camada), criptografia XOR Chitu, miniaturas RGB15 RLE (`400×300` e `200×125`) e orientação nativa de LCD retrato (`1620×2560` na LD-002H), com suporte a **exportação em lote** de todas as placas.
+### 6. Fatiador GPU em Web Worker & Exportação Nativa `.ctb` v3
+- **Fatiamento Camada a Camada na GPU em Segundo Plano (`Web Worker` + `OffscreenCanvas`):** fatia modelos, cavidades vazadas, furos e suportes sem travar a interface (com fallback automático na thread principal), com **Anti-Aliasing GPU (`1x / 2x / 4x`)**, **Compensação de Pé-de-Elefante (erosão das camadas de base em mm)**, **Camadas de Transição** e **TSMC (Movimento em 2 Estágios)**.
+- **Diagnóstico Pós-Fatiamento (estilo UVtools):** detecta **Ilhas** (vermelho) com botão **Suportar Todas as Ilhas** em 1 clique e **Ventosas** (roxo) com botão **Furar Ventosas Automaticamente** em 1 clique.
+- **Exportador Binário `.ctb` v3 (compatível com UVtools / ChiTuBox / Creality LD-002H):** cabeçalho oficial de 112 bytes, `SlicerInfo`, `LayerDefEx` (84B/camada com exposição de transição e TSMC), criptografia XOR Chitu, miniaturas RGB15 RLE (`400×300` e `200×125`) e orientação nativa de LCD retrato (`1620×2560` na LD-002H), com suporte a **exportação em lote** de todas as placas.
 
 ---
 
@@ -87,7 +89,8 @@ npm run preview
 | `M` | Adicionar Micro-Suporte Peça-para-Peça (`Ø 0,20 mm`) |
 | `X` | Deletar Suporte Individual |
 | `P` | Pincel 3D (Pintar & Dividir Partes) |
-| `Ctrl + C` | Copiar peça(s) selecionada(s) |
+| `L` | Régua 3D (Medir distância exata em mm entre 2 pontos) |
+| `Ctrl + C` | Copiar peça(s) selecionada(s) (com suportes) |
 | `Ctrl + V` | Colar na placa ativa (posiciona automaticamente sem sobrepor) |
 | `Ctrl + D` | Duplicar peça selecionada |
 | `Shift + Clique` | Selecionar múltiplos suportes (Fundir/Conectar) ou múltiplas peças |
@@ -114,8 +117,9 @@ src/
 │   │   ├── SupportsTab.tsx             # Presets, Mágica, sliders, Ajustes Finos (calibração) e edição manual
 │   │   ├── HollowTab.tsx               # Vazamento, economia de resina e furos de drenagem
 │   │   ├── PaintSplitCard.tsx          # Pincel 3D, Auto-Pintar, Unificar regiões e Dividir Peça
-│   │   ├── ModelTab.tsx                # Dimensões exatas (mm), Single/Multi, Auto-Orientar, Pintar e Cut & Key
-│   │   └── PrinterTab.tsx              # 23 impressoras + custom, perfis de resina, exposição e movimento Z
+│   │   ├── ModelTab.tsx                # Dimensões exatas (mm), Single/Multi, Reparar Malha, Auto-Orientar, Pintar e Cut & Key
+│   │   ├── CostsTab.tsx                # Calculadora de custos/venda, Card PNG WhatsApp e Orçamento PDF A4
+│   │   └── PrinterTab.tsx              # 23 impressoras + custom, resinas, TSMC, Pé-de-Elefante e Perfil de Aula (.json)
 │   └── viewport/                       # Módulos auxiliares do Viewport 3D
 │       ├── buildPlateStage.ts          # Construtor Three.js (mesa FrontSide, modelos, suportes com penetração, stencil)
 │       ├── buildAssemblyStage.ts       # Prévia 3D da figura montada com régua de altura
@@ -129,10 +133,16 @@ src/
 │   ├── orientEngine.ts                 # Auto-orientação 3D com detecção de base plana (Z-up e ZBrush Y-up)
 │   ├── assemblyEngine.ts               # Reconstrução de coordenadas originais e escala unificada
 │   ├── cutEngine.ts                    # Corte horizontal CSG com pino/encaixe (Cut & Key)
-│   ├── nestingEngine.ts                # Empacotamento 2D compacto multi-placas e checagem de limites
-│   ├── gpuSlicer.ts                    # Fatiador WebGL Stencil (retrato/paisagem), AA 1x/2x/4x, ilhas e ventosas
-│   ├── ctbExporter.ts                  # Codificador binário CTB v3 (112B header, SlicerInfo, LayerDefEx, XOR, RLE7)
-│   ├── metrics.ts                      # Estimador calibrado com aceleração trapezoidal do eixo Z + resina/custo
+│   ├── nestingEngine.ts                # Empacotamento 2D MABB 12-ângulos + MaxRects multi-placas
+│   ├── meshRepairEngine.ts             # Análise de malha + reparo automático (normais, degenerados, buracos)
+│   ├── gpuSlicer.ts                    # Fatiador WebGL Stencil (Web Worker + fallback), AA 1x/2x/4x, ilhas e ventosas
+│   ├── slicerWorker.ts                 # Web Worker OffscreenCanvas para fatiamento sem travar a UI
+│   ├── sliceHelpers.ts                 # Erosão morfológica (Pé-de-Elefante) e interpolação de Camadas de Transição
+│   ├── ctbExporter.ts                  # Codificador binário CTB v3 (112B header, SlicerInfo, LayerDefEx, TSMC, XOR, RLE7)
+│   ├── pricingEngine.ts                # Motor de cálculo de custos de produção, lucro líquido e valor de venda
+│   ├── quoteExporter.ts                # Gerador de Card PNG (WhatsApp) com snapshot 3D e Orçamento PDF A4
+│   ├── configPresetIO.ts               # Exportação/Importação de Perfil de Aula (.json)
+│   ├── metrics.ts                      # Estimador calibrado com aceleração trapezoidal Z + TSMC + resina/custo
 │   └── projectIO.ts                    # Serialização GZIP / carregamento de projetos .resinflow
 ├── store/
 │   ├── useSlicerStore.ts               # Composição Zustand dos slices + defaults persistidos

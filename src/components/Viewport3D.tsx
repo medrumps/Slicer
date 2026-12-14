@@ -67,6 +67,7 @@ export const Viewport3D: React.FC = () => {
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
       stencil: true,
+      preserveDrawingBuffer: true,
       powerPreference: 'high-performance',
     });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));

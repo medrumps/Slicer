@@ -68,12 +68,12 @@ const STEPS: TutorialStep[] = [
         detail: 'Botão esquerdo gira • Direito move • Scroll dá zoom. Recolha o painel direito (ícone no topo) para ganhar mais tela 3D!',
       },
       {
-        label: 'Copiar/Colar e Mover entre Placas',
-        detail: 'Use Ctrl+C e Ctrl+V (várias vezes!) para encher a placa sem sobrepor, ou "Mover p/ Placa..." no topo do 3D.',
+        label: 'Copiar/Colar (com suportes) e Mover entre Placas',
+        detail: 'Use Ctrl+C e Ctrl+V (várias vezes!) para replicar a peça já com os suportes prontos sem sobrepor, ou "Mover p/ Placa..." no topo do 3D.',
       },
       {
-        label: 'Escala Exata, +5mm Acumulativo & Ver Montada',
-        detail: 'Clique várias vezes em "+5mm" para subir mais a peça. Use "Ver Montada" para medir e escalar estátuas cortadas juntas.',
+        label: 'Régua 3D (L), Reparar Malha & Ver Montada',
+        detail: 'Pressione L para medir distâncias exatas em mm na peça, use "Analisar & Reparar Malha" na aba Modelo para STLs quebrados e "Ver Montada" para estátuas cortadas.',
       },
     ],
     tip: 'Ao olhar a peça por baixo, a mesa some automaticamente para você enxergar cada overhang!',
@@ -136,16 +136,16 @@ const STEPS: TutorialStep[] = [
     icon: <Printer className="w-6 h-6 text-slate-950" />,
     bullets: [
       {
-        label: '23 Impressoras + Perfis Personalizados',
-        detail: 'Escolha Creality, Elegoo, Anycubic, Phrozen ou cadastre a sua (fica salvo no navegador).',
+        label: '23 Impressoras + Perfil de Aula (.json)',
+        detail: 'Escolha sua impressora/resina ou use "Exportar / Importar Perfil (.json)" para compartilhar toda a calibração com alunos e colegas em 1 clique.',
       },
       {
-        label: 'Perfis de Resina',
-        detail: 'Ajuste altura de camada, exposição normal/base, camadas base e velocidades de elevação.',
+        label: 'TSMC, Transição & Pé-de-Elefante',
+        detail: 'Configure movimento em 2 estágios (TSMC), camadas de transição suaves e compensação de pé-de-elefante na aba Impr.',
       },
       {
-        label: 'Calculadora de Custos & Venda (Aba Custos)',
-        detail: 'Calcula material, energia, manutenção, falhas, retorno da máquina, pintura/3D e valor de venda com botão de copiar orçamento!',
+        label: 'Custos, Card WhatsApp (PNG) & Orçamento PDF',
+        detail: 'Na aba Custos, calcule produção e lucro líquido e gere um Card PNG com foto 3D para WhatsApp ou um PDF A4 pronto para o cliente!',
       },
     ],
     tip: 'O resumo consolidado no topo direito soma resina, tempo e valor de venda de todas as placas — clique em "Venda" para abrir a calculadora.',
@@ -164,8 +164,8 @@ const STEPS: TutorialStep[] = [
         detail: 'Antes de exportar, o fatiador GPU destaca pixels soltos (vermelho) e bolsões de sucção (roxo).',
       },
       {
-        label: 'Suportar Todas as Ilhas',
-        detail: 'Se aparecer alguma ilha solta, clique no botão de suportar todas as ilhas em 1 clique.',
+        label: 'Suportar Ilhas & Furar Ventosas em 1 Clique',
+        detail: 'Se aparecer alguma ilha solta ou ventosa, clique nos botões automáticos para suportar todas as ilhas ou abrir furos de alívio na hora!',
       },
       {
         label: 'Exportação .CTB v3 Nativa',
