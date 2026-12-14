@@ -2,9 +2,9 @@ import { create } from 'zustand';
 import {
   BUILTIN_RESIN_PRESETS,
   DEFAULT_PRINT_SETTINGS,
-  DEFAULT_SUPPORT_SETTINGS,
   loadCustomPrinters,
   loadCustomResins,
+  loadSavedSupportSettings,
   PRINTER_PRESETS,
 } from '../types/slicer';
 import { createInitialPlates, SlicerState } from './storeHelpers';
@@ -23,7 +23,7 @@ export const useSlicerStore = create<SlicerState>((...a) => ({
   activeResinId: BUILTIN_RESIN_PRESETS[0].id,
   customResins: loadCustomResins(),
   printSettings: { ...DEFAULT_PRINT_SETTINGS },
-  supportSettings: { ...DEFAULT_SUPPORT_SETTINGS },
+  supportSettings: loadSavedSupportSettings(),
   plates: initial.plates,
   activePlateId: initial.activePlateId,
   viewMode: 'single',

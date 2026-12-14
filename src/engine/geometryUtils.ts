@@ -464,10 +464,11 @@ export function buildSupportsMergedGeometry(
   }
 
   for (const s of supports) {
-    // Tip penetration (0.15–0.25mm into model along -contactNormal) creates 3–5 cured layers of
-    // solid resin weld, preventing tips from tearing off under FEP peel force!
+    // Tip penetration (user-calibrated mm into model along -contactNormal) creates 3–5 cured
+    // layers of solid resin weld, preventing tips from tearing off under FEP peel force!
     const penMm =
-      s.loadClass === 'heavy' ? 0.25 : s.loadClass === 'medium' ? 0.2 : 0.15;
+      s.penetrationMm ??
+      (s.loadClass === 'heavy' ? 0.25 : s.loadClass === 'medium' ? 0.2 : 0.15);
     const nx = s.contactNormal?.[0] ?? 0;
     const ny = s.contactNormal?.[1] ?? -1;
     const nz = s.contactNormal?.[2] ?? 0;

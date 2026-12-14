@@ -283,11 +283,12 @@ export function generateSmartSupportsForPlate(
     // Load-aware reinforcement: heavy solid parts generate much higher FEP peel force
     const scaleVol = Math.abs(model.scale[0] * model.scale[1] * model.scale[2]);
     const modelVolMl = (model.baseVolumeMm3 * scaleVol) / 1000;
+    const maxSolidBoost = Math.max(0, settings.solidAnchorBoost ?? 0.35);
     const wBoost =
       !model.hollow.enabled && modelVolMl >= 8
-        ? 1.0 + Math.min(0.42, (modelVolMl - 8) / 45)
+        ? 1.0 + Math.min(maxSolidBoost, ((modelVolMl - 8) / 45) * (maxSolidBoost / 0.35))
         : modelVolMl >= 25
-        ? 1.15
+        ? 1.0 + maxSolidBoost * 0.4
         : 1.0;
     modelWeightBoost.set(model.id, wBoost);
     // Helper: returns true if a point is on the sealed interior cavity wall (far from outer shell & drain holes)
@@ -567,10 +568,11 @@ export function generateSmartSupportsForPlate(
         : Math.max(0.52, settings.shaftDiameterMm * 0.55);
     const branchRadius = branchDiameter / 2;
 
+    const userTipLen = Math.max(0.8, settings.tipLengthMm ?? 2.2);
     const baseTipLen =
       cand.loadClass === 'light'
-        ? Math.min(2.5, Math.max(0.9, cand.point.y * 0.4))
-        : Math.min(2.2, Math.max(0.85, cand.point.y * 0.4));
+        ? Math.min(userTipLen * 1.1, Math.max(0.8, cand.point.y * 0.4))
+        : Math.min(userTipLen, Math.max(0.8, cand.point.y * 0.4));
 
     // Try stepping outward along normal + downward (plus straight down fallback for sharp V-shaped hooks!)
     let validTipEnd: THREE.Vector3 | null = null;
@@ -923,6 +925,19 @@ export function generateSmartSupportsForPlate(
     }
   }
 
+  // Stamp user-calibrated tip penetration on every generated support (auto, island, mini)
+  const basePen = Math.max(0, settings.tipPenetrationMm ?? 0.2);
+  for (const s of supports) {
+    s.penetrationMm =
+      basePen <= 0
+        ? 0
+        : s.loadClass === 'heavy'
+        ? Math.min(0.65, basePen * 1.15)
+        : s.loadClass === 'light'
+        ? Math.max(0.05, basePen * 0.8)
+        : basePen;
+  }
+
   const stats = computeSupportStats(supports, trunks, braces, settings);
   return { supports, trunks, braces, stats };
 }
@@ -1054,6 +1069,7 @@ export function createManualSupport(
       loadClass: 'medium',
       tipRadius,
       branchRadius,
+      penetrationMm: Math.max(0, settings.tipPenetrationMm ?? 0.2),
     };
     return { support, trunk };
   }
@@ -1089,6 +1105,7 @@ export function createManualSupport(
       loadClass: 'medium',
       tipRadius,
       branchRadius,
+      penetrationMm: Math.max(0, settings.tipPenetrationMm ?? 0.2),
     };
     return { support, trunk };
   }
@@ -1112,6 +1129,7 @@ export function createManualSupport(
       loadClass: 'light',
       tipRadius,
       branchRadius: branchRadius * 0.82,
+      penetrationMm: Math.max(0, (settings.tipPenetrationMm ?? 0.2) * 0.85),
     };
     return { support, trunk: null };
   }
@@ -1186,6 +1204,7 @@ export function createManualMicroSupport(
       loadClass: 'light',
       tipRadius,
       branchRadius,
+      penetrationMm: Math.max(0, (settings.tipPenetrationMm ?? 0.2) * 0.65),
     };
     return { support, trunk: null };
   }

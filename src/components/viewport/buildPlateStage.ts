@@ -371,7 +371,24 @@ export function buildPlateStageGroup(
     const isSel = selectedSet.has(s.id);
     const tipMat = isSel ? trunkMatSelected : s.isIsland ? tipMatIsland : tipMatNormal;
 
-    const tipGeo = createStrutGeometry(s.tipEndPoint, s.contactPoint, s.branchRadius, s.tipRadius, 8);
+    const penMm = s.penetrationMm ?? 0.2;
+    const nx = s.contactNormal?.[0] ?? 0;
+    const ny = s.contactNormal?.[1] ?? -1;
+    const nz = s.contactNormal?.[2] ?? 0;
+    const nLen = Math.hypot(nx, ny, nz) || 1;
+    const embeddedContact: [number, number, number] = [
+      s.contactPoint[0] - (nx / nLen) * penMm,
+      s.contactPoint[1] - (ny / nLen) * penMm,
+      s.contactPoint[2] - (nz / nLen) * penMm,
+    ];
+
+    const tipGeo = createStrutGeometry(
+      s.tipEndPoint,
+      embeddedContact,
+      s.branchRadius,
+      s.tipRadius,
+      8
+    );
     if (tipGeo) {
       const m = new THREE.Mesh(tipGeo, tipMat);
       m.userData = { kind: 'support', supportId: s.id, trunkId: s.trunkId };
@@ -379,8 +396,8 @@ export function buildPlateStageGroup(
       pickableSupports.push(m);
     }
 
-    const contactBall = new THREE.Mesh(new THREE.SphereGeometry(s.tipRadius, 7, 6), tipMat);
-    contactBall.position.set(...s.contactPoint);
+    const contactBall = new THREE.Mesh(new THREE.SphereGeometry(s.tipRadius * 1.1, 7, 6), tipMat);
+    contactBall.position.set(...embeddedContact);
     contactBall.userData = { kind: 'support', supportId: s.id, trunkId: s.trunkId };
     group.add(contactBall);
     pickableSupports.push(contactBall);

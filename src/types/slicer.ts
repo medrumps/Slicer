@@ -60,6 +60,9 @@ export interface SupportSettings {
   overhangAngleDeg: number;
   density: number; // 0.2 - 1.0
   tipDiameterMm: number;
+  tipPenetrationMm: number; // 0.0 - 0.6 mm into model along -normal
+  tipLengthMm: number;      // 0.8 - 4.5 mm tapered tip neck length
+  solidAnchorBoost: number; // 0.0 - 0.6 extra tip boost on solid heavy parts
   shaftDiameterMm: number;
   baseDiameterMm: number;
   baseHeightMm: number;
@@ -132,6 +135,9 @@ export const DEFAULT_SUPPORT_SETTINGS: SupportSettings = {
   overhangAngleDeg: 45,
   density: 0.6,
   tipDiameterMm: 0.35,
+  tipPenetrationMm: 0.2,
+  tipLengthMm: 2.2,
+  solidAnchorBoost: 0.35,
   shaftDiameterMm: 1.05,
   baseDiameterMm: 3.2,
   baseHeightMm: 0.7,
@@ -147,6 +153,27 @@ export const DEFAULT_SUPPORT_SETTINGS: SupportSettings = {
   enableMiniSupports: true,
   enableInternalSupports: false,
 };
+
+const SUPPORT_SETTINGS_KEY = 'resinflow_support_settings_v1';
+
+export function loadSavedSupportSettings(): SupportSettings {
+  try {
+    const raw = localStorage.getItem(SUPPORT_SETTINGS_KEY);
+    if (!raw) return { ...DEFAULT_SUPPORT_SETTINGS };
+    const parsed = JSON.parse(raw) as Partial<SupportSettings>;
+    return { ...DEFAULT_SUPPORT_SETTINGS, ...parsed };
+  } catch {
+    return { ...DEFAULT_SUPPORT_SETTINGS };
+  }
+}
+
+export function saveSupportSettings(settings: SupportSettings): void {
+  try {
+    localStorage.setItem(SUPPORT_SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export type Vec3 = [number, number, number];
 
@@ -207,6 +234,7 @@ export interface SupportItem {
   loadClass: 'light' | 'medium' | 'heavy';
   tipRadius: number;
   branchRadius: number;
+  penetrationMm?: number;
 }
 
 export interface SupportTrunk {

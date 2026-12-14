@@ -9,6 +9,7 @@ import {
   ResinProfile,
   saveCustomPrinters,
   saveCustomResins,
+  saveSupportSettings,
   SUPPORT_PRESETS,
 } from '../../types/slicer';
 import { exportProjectToFile, importProjectFromFile } from '../../engine/projectIO';
@@ -293,13 +294,21 @@ export const createPlateSlice: StateCreator<
     set((s) => ({ printSettings: { ...s.printSettings, ...patch } })),
 
   updateSupportSettings: (patch) =>
-    set((s) => ({ supportSettings: { ...s.supportSettings, ...patch } })),
+    set((s) => {
+      const next = { ...s.supportSettings, ...patch };
+      saveSupportSettings(next);
+      return { supportSettings: next };
+    }),
 
   applySupportPreset: (style) =>
-    set((s) => ({
-      supportSettings: { ...s.supportSettings, ...SUPPORT_PRESETS[style], style },
-      statusMessage: `Perfil de suporte "${style}" aplicado`,
-    })),
+    set((s) => {
+      const next = { ...s.supportSettings, ...SUPPORT_PRESETS[style], style };
+      saveSupportSettings(next);
+      return {
+        supportSettings: next,
+        statusMessage: `Perfil de suporte "${style}" aplicado`,
+      };
+    }),
 
   setActivePlate: (plateId) =>
     set((s) => {

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Sparkles,
   GitMerge,
@@ -9,9 +9,17 @@ import {
   PlusCircle,
   MinusCircle,
   Pin,
+  SlidersHorizontal,
+  ChevronDown,
+  RotateCcw,
 } from 'lucide-react';
 import { useSlicerStore } from '../../store/useSlicerStore';
-import { ModelInstance, Plate, SupportStyle } from '../../types/slicer';
+import {
+  DEFAULT_SUPPORT_SETTINGS,
+  ModelInstance,
+  Plate,
+  SupportStyle,
+} from '../../types/slicer';
 
 interface SupportsTabProps {
   activePlate: Plate | undefined;
@@ -19,6 +27,7 @@ interface SupportsTabProps {
 }
 
 export const SupportsTab: React.FC<SupportsTabProps> = ({ activePlate }) => {
+  const [fineOpen, setFineOpen] = useState(true);
   const plates = useSlicerStore((s) => s.plates);
   const platesCount = plates.length;
   const totalProjectModels = plates.reduce((acc, p) => acc + p.models.length, 0);
@@ -214,6 +223,194 @@ export const SupportsTab: React.FC<SupportsTabProps> = ({ activePlate }) => {
               className="w-full px-2 py-1 rounded bg-slate-900 border border-slate-800 text-xs text-slate-100"
             />
           </div>
+        </div>
+
+        {/* Fine-Tuning Calibration Panel (applies to Magic, Auto, and Manual supports & auto-saves!) */}
+        <div className="rounded-lg bg-slate-900/70 border border-slate-800 overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setFineOpen((v) => !v)}
+            className="w-full px-2.5 py-2 flex items-center justify-between text-[11px] font-semibold text-sky-300 hover:bg-slate-800/60 transition cursor-pointer"
+          >
+            <span className="flex items-center gap-1.5">
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              Ajustes Finos (Calibração)
+            </span>
+            <ChevronDown
+              className={`w-3.5 h-3.5 transition-transform ${fineOpen ? 'rotate-180' : ''}`}
+            />
+          </button>
+
+          {fineOpen && (
+            <div className="px-2.5 pb-2.5 pt-1 space-y-2.5 border-t border-slate-800/80">
+              {/* Tip Penetration */}
+              <div>
+                <div className="flex justify-between text-[11px] mb-1">
+                  <span
+                    className="text-slate-300"
+                    title="Quanto a ponta entra dentro da peça para fundir com as camadas (evita soltar no FEP)"
+                  >
+                    Penetração na Peça
+                  </span>
+                  <span className="text-emerald-300 font-mono font-semibold">
+                    {(supportSettings.tipPenetrationMm ?? 0.2).toFixed(2)} mm
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={0.6}
+                  step={0.05}
+                  value={supportSettings.tipPenetrationMm ?? 0.2}
+                  onChange={(e) =>
+                    updateSupportSettings({ tipPenetrationMm: Number(e.target.value) })
+                  }
+                  className="w-full accent-emerald-500"
+                />
+              </div>
+
+              {/* Solid Heavy Anchor Boost */}
+              <div>
+                <div className="flex justify-between text-[11px] mb-1">
+                  <span
+                    className="text-slate-300"
+                    title="Reforço automático extra nas pontas de carga para peças sólidas pesadas"
+                  >
+                    Reforço Peças Sólidas
+                  </span>
+                  <span className="text-amber-300 font-mono font-semibold">
+                    +{Math.round((supportSettings.solidAnchorBoost ?? 0.35) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={0.6}
+                  step={0.05}
+                  value={supportSettings.solidAnchorBoost ?? 0.35}
+                  onChange={(e) =>
+                    updateSupportSettings({ solidAnchorBoost: Number(e.target.value) })
+                  }
+                  className="w-full accent-amber-400"
+                />
+              </div>
+
+              {/* Numeric Fine Grid */}
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label
+                    className="text-[10px] text-slate-400 block mb-0.5"
+                    title="Comprimento do cone/pescoço da ponta antes do galho"
+                  >
+                    Comp. Ponta (mm)
+                  </label>
+                  <input
+                    type="number"
+                    step={0.1}
+                    min={0.8}
+                    max={4.5}
+                    value={supportSettings.tipLengthMm ?? 2.2}
+                    onChange={(e) =>
+                      updateSupportSettings({ tipLengthMm: Number(e.target.value) })
+                    }
+                    className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-800 text-xs font-mono text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label
+                    className="text-[10px] text-slate-400 block mb-0.5"
+                    title="Altura mínima acima da mesa usada na Mágica, Gerar Suportes e botão +Xmm"
+                  >
+                    Elevação Z (mm)
+                  </label>
+                  <input
+                    type="number"
+                    step={0.5}
+                    min={2}
+                    max={15}
+                    value={supportSettings.zLiftMm}
+                    onChange={(e) =>
+                      updateSupportSettings({ zLiftMm: Math.max(0, Number(e.target.value)) })
+                    }
+                    className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-800 text-xs font-mono text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label
+                    className="text-[10px] text-slate-400 block mb-0.5"
+                    title="Espessura do raft unificado na base"
+                  >
+                    Espess. Raft (mm)
+                  </label>
+                  <input
+                    type="number"
+                    step={0.1}
+                    min={0.4}
+                    max={2.0}
+                    value={supportSettings.raftThicknessMm}
+                    onChange={(e) =>
+                      updateSupportSettings({ raftThicknessMm: Number(e.target.value) })
+                    }
+                    className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-800 text-xs font-mono text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label
+                    className="text-[10px] text-slate-400 block mb-0.5"
+                    title="Diâmetro da base/pé de cada tronco"
+                  >
+                    Base Tronco (mm)
+                  </label>
+                  <input
+                    type="number"
+                    step={0.2}
+                    min={1.5}
+                    max={6.0}
+                    value={supportSettings.baseDiameterMm}
+                    onChange={(e) =>
+                      updateSupportSettings({ baseDiameterMm: Number(e.target.value) })
+                    }
+                    className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-800 text-xs font-mono text-slate-100"
+                  />
+                </div>
+                {supportSettings.enableCrossBracing && (
+                  <div className="col-span-2">
+                    <label
+                      className="text-[10px] text-slate-400 block mb-0.5"
+                      title="Diâmetro das barras de travamento cruzado (ciano)"
+                    >
+                      Espessura das Travas Cruzadas (mm)
+                    </label>
+                    <input
+                      type="number"
+                      step={0.05}
+                      min={0.4}
+                      max={1.4}
+                      value={supportSettings.braceDiameterMm}
+                      onChange={(e) =>
+                        updateSupportSettings({ braceDiameterMm: Number(e.target.value) })
+                      }
+                      className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-800 text-xs font-mono text-slate-100"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between pt-1 border-t border-slate-800/70">
+                <span className="text-[10px] text-slate-500">
+                  ✓ Salvo como seu padrão automático
+                </span>
+                <button
+                  type="button"
+                  onClick={() => updateSupportSettings({ ...DEFAULT_SUPPORT_SETTINGS })}
+                  title="Restaurar todos os parâmetros de suporte para o padrão de fábrica"
+                  className="flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300 cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" /> Restaurar
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
