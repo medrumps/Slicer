@@ -113,25 +113,40 @@ export function calculatePlateMetrics(
   let estimatedTimeSec = 0;
   if (layerCount > 0) {
     // Realistic Chitu MSLA timing:
-    // 1. Trapezoidal Z-stepper acceleration/deceleration (~3.5 mm/s²) on lift & retract
+    // 1. Trapezoidal Z-stepper acceleration/deceleration (~3.5 mm/s²) on Stage-1 + optional Stage-2 (TSMC)
     // 2. Per-layer USB .ctb decode + FPGA/LCD frame push + UV settle (~0.46s/layer)
     // 3. Initial Z-homing + final Z-park (~45s per plate)
-    const liftTimeSec = trapezoidalMoveTimeSec(settings.liftDistanceMm, settings.liftSpeedMmMin);
-    const retractTimeSec = trapezoidalMoveTimeSec(
-      settings.liftDistanceMm,
-      settings.retractSpeedMmMin
-    );
+    const liftDist2 = Math.max(0, settings.liftDistance2Mm ?? 0);
+    const liftTimeSec =
+      trapezoidalMoveTimeSec(settings.liftDistanceMm, settings.liftSpeedMmMin) +
+      (liftDist2 > 0
+        ? trapezoidalMoveTimeSec(liftDist2, settings.liftSpeed2MmMin ?? 180)
+        : 0);
+    const retractTimeSec =
+      liftDist2 > 0
+        ? trapezoidalMoveTimeSec(liftDist2, settings.retractSpeedMmMin) +
+          trapezoidalMoveTimeSec(settings.liftDistanceMm, settings.retractSpeed2MmMin ?? 65)
+        : trapezoidalMoveTimeSec(settings.liftDistanceMm, settings.retractSpeedMmMin);
+
     const firmwareLcdOverheadSec = 0.46;
     const homingAndParkSec = 45;
     const cycleOverhead =
       liftTimeSec + retractTimeSec + settings.lightOffDelaySec + firmwareLcdOverheadSec;
 
     const bottomCount = Math.min(layerCount, settings.bottomLayers);
-    const normalCount = Math.max(0, layerCount - bottomCount);
+    const transCount = Math.min(
+      Math.max(0, layerCount - bottomCount),
+      Math.max(0, Math.round(settings.transitionLayers ?? 0))
+    );
+    const normalCount = Math.max(0, layerCount - bottomCount - transCount);
+
+    // Transition layers interpolate linearly between bottomExposureSec and normalExposureSec (average = midpoint)
+    const avgTransExp = (settings.bottomExposureSec + settings.normalExposureSec) * 0.5;
 
     estimatedTimeSec =
       homingAndParkSec +
       bottomCount * (settings.bottomExposureSec + cycleOverhead) +
+      transCount * (avgTransExp + cycleOverhead) +
       normalCount * (settings.normalExposureSec + cycleOverhead);
   }
 

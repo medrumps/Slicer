@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import * as THREE from 'three';
 import {
   X,
   Play,
@@ -15,6 +16,7 @@ import {
   Sparkles,
   Eraser,
   Package,
+  CircleDot,
 } from 'lucide-react';
 import { useSlicerStore } from '../store/useSlicerStore';
 import { calculatePlateMetrics, formatDuration } from '../engine/metrics';
@@ -24,7 +26,11 @@ import {
   slicePlateToCTB,
 } from '../engine/gpuSlicer';
 import { downloadCTBFile, shouldSwapCtbPortraitLcd } from '../engine/ctbExporter';
-import { getPlateOutOfBoundsViolations } from '../engine/nestingEngine';
+import {
+  computeModelWorldBounds,
+  getPlateOutOfBoundsViolations,
+} from '../engine/nestingEngine';
+import { getGeometry } from '../engine/geometryUtils';
 
 interface Props {
   open: boolean;
@@ -40,6 +46,7 @@ export const SlicePreviewModal: React.FC<Props> = ({ open, onClose }) => {
   const printSettings = useSlicerStore((s) => s.printSettings);
   const updatePrintSettings = useSlicerStore((s) => s.updatePrintSettings);
   const addSupportsAtWorldPoints = useSlicerStore((s) => s.addSupportsAtWorldPoints);
+  const addDrainHoleAt = useSlicerStore((s) => s.addDrainHoleAt);
   const autoArrangeActivePlate = useSlicerStore((s) => s.autoArrangeActivePlate);
   const setStatusMessage = useSlicerStore((s) => s.setStatusMessage);
 
@@ -76,6 +83,7 @@ export const SlicePreviewModal: React.FC<Props> = ({ open, onClose }) => {
   const [exportLabel, setExportLabel] = useState('');
   const [lastExportInfo, setLastExportInfo] = useState<string | null>(null);
   const [sliceRevision, setSliceRevision] = useState(0);
+  const [drillingVents, setDrillingVents] = useState(false);
 
   const isPortraitLcd = shouldSwapCtbPortraitLcd(printer);
   const exportResX = isPortraitLcd
@@ -243,6 +251,72 @@ export const SlicePreviewModal: React.FC<Props> = ({ open, onClose }) => {
       setLastExportInfo(err instanceof Error ? err.message : 'Erro na exportação em lote');
     } finally {
       setExportingCtb(false);
+    }
+  };
+
+  const handleAutoDrillSuctionVents = async () => {
+    if (!result || !activePlate || result.suctionClusters3D.length === 0 || drillingVents) return;
+    setDrillingVents(true);
+    try {
+      const clusters = result.suctionClusters3D.slice(0, 6);
+      const raycaster = new THREE.Raycaster();
+      const down = new THREE.Vector3(0, -1, 0);
+      let drilled = 0;
+
+      for (const c of clusters) {
+        const [wx, wy, wz] = c.worldPoint;
+        // Find model containing (wx, wz), preferring hollowed models
+        const candidates = activePlate.models
+          .map((m) => ({ m, b: computeModelWorldBounds(m) }))
+          .filter(
+            ({ b }) =>
+              wx >= b.minX - 2 && wx <= b.maxX + 2 && wz >= b.minZ - 2 && wz <= b.maxZ + 2
+          )
+          .sort((a, b) => Number(b.m.hollow.enabled) - Number(a.m.hollow.enabled));
+
+        const target = candidates[0] ?? (activePlate.models[0] ? { m: activePlate.models[0], b: computeModelWorldBounds(activePlate.models[0]) } : null);
+        if (!target) continue;
+
+        const geo = getGeometry(target.m.geometryId);
+        let holePt: [number, number, number] = [wx, Math.max(0.5, target.b.minY + 1.2), wz];
+        let holeNorm: [number, number, number] = [0, -1, 0];
+
+        if (geo) {
+          const tmpMesh = new THREE.Mesh(geo);
+          tmpMesh.position.set(...target.m.position);
+          tmpMesh.rotation.set(...target.m.rotation);
+          tmpMesh.scale.set(...target.m.scale);
+          tmpMesh.updateMatrixWorld(true);
+
+          // Raycast straight down from pocket center to pierce the lowest outer wall below it
+          raycaster.set(new THREE.Vector3(wx, wy + 0.5, wz), down);
+          const hits = raycaster.intersectObject(tmpMesh, false);
+          if (hits.length > 0) {
+            const bottomHit = hits[hits.length - 1]; // outermost bottom wall
+            holePt = [bottomHit.point.x, bottomHit.point.y, bottomHit.point.z];
+            if (bottomHit.face) {
+              const n = bottomHit.face.normal
+                .clone()
+                .transformDirection(tmpMesh.matrixWorld)
+                .normalize();
+              holeNorm = [n.x, n.y, n.z];
+            }
+          }
+        }
+
+        addDrainHoleAt(target.m.id, holePt, holeNorm);
+        drilled++;
+        await new Promise((r) => setTimeout(r, 40));
+      }
+
+      if (drilled > 0) {
+        setStatusMessage(
+          `Auto-Furo: ${drilled} furo(s) de drenagem perfurados nos bolsões de ventosa — re-fatiando...`
+        );
+        setSliceRevision((r) => r + 1);
+      }
+    } finally {
+      setDrillingVents(false);
     }
   };
 
@@ -638,12 +712,24 @@ export const SlicePreviewModal: React.FC<Props> = ({ open, onClose }) => {
                         Bolsões fechados em <strong>roxo</strong> criam sucção no FEP. Recomenda-se
                         perfurar um furo de drenagem na aba Vazar.
                       </p>
-                      <button
-                        onClick={jumpToNextSuction}
-                        className="w-full py-1.5 px-2.5 rounded-md bg-purple-500/20 hover:bg-purple-500/30 border border-purple-400/40 text-purple-200 text-xs font-medium cursor-pointer"
-                      >
-                        Inspecionar Ventosa
-                      </button>
+                      <div className="space-y-1.5">
+                        <button
+                          onClick={handleAutoDrillSuctionVents}
+                          disabled={drillingVents || result.suctionClusters3D.length === 0}
+                          className="w-full py-1.5 px-2.5 rounded-md bg-gradient-to-r from-purple-500 to-fuchsia-500 hover:brightness-110 disabled:opacity-45 text-slate-950 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition"
+                        >
+                          <CircleDot className="w-3.5 h-3.5" />
+                          {drillingVents
+                            ? 'Perfurando ventosas...'
+                            : `Furar Ventosas Automaticamente (${result.suctionClusters3D.length})`}
+                        </button>
+                        <button
+                          onClick={jumpToNextSuction}
+                          className="w-full py-1.5 px-2.5 rounded-md bg-purple-500/20 hover:bg-purple-500/30 border border-purple-400/40 text-purple-200 text-xs font-medium cursor-pointer"
+                        >
+                          Inspecionar Ventosa
+                        </button>
+                      </div>
                     </>
                   ) : (
                     <p className="text-[11px] text-slate-400">

@@ -38,6 +38,16 @@ export interface PrintSettings {
   lightOffDelaySec: number;
   resinPricePerLiter: number;
   antiAliasingLevel: 1 | 2 | 4;
+  /** Bottom-layer horizontal shrink (mm) to prevent elephant foot / tight pin joints (0.0 - 0.4 mm) */
+  elephantFootCompMm?: number;
+  /** Number of gradual exposure transition layers between bottom and normal layers (0 - 15) */
+  transitionLayers?: number;
+  /** Two-Stage Motion Control (TSMC): fast Stage-2 lift distance (mm, 0 = single stage) */
+  liftDistance2Mm?: number;
+  /** Two-Stage Motion Control (TSMC): fast Stage-2 lift speed (mm/min) */
+  liftSpeed2MmMin?: number;
+  /** Two-Stage Motion Control (TSMC): slow Stage-2 final retract speed (mm/min) */
+  retractSpeed2MmMin?: number;
 }
 
 export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
@@ -51,6 +61,11 @@ export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
   lightOffDelaySec: 1.0,
   resinPricePerLiter: 180,
   antiAliasingLevel: 2,
+  elephantFootCompMm: 0.0,
+  transitionLayers: 4,
+  liftDistance2Mm: 0,
+  liftSpeed2MmMin: 180,
+  retractSpeed2MmMin: 65,
 };
 
 export type SupportStyle = 'eco-tree' | 'light' | 'medium' | 'heavy';

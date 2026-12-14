@@ -449,6 +449,48 @@ export const PrinterTab: React.FC<PrinterTabProps> = ({ activeMetrics }) => {
               className="w-full px-2 py-1 rounded bg-slate-900 border border-slate-800 text-xs text-slate-100"
             />
           </div>
+          <div>
+            <label
+              className="text-[11px] text-slate-400 block mb-1"
+              title="Camadas com exposição gradual entre a Base e Normal (evita delaminação)"
+            >
+              Cam. Transição
+            </label>
+            <input
+              type="number"
+              step={1}
+              min={0}
+              max={15}
+              value={printSettings.transitionLayers ?? 4}
+              onChange={(e) =>
+                updatePrintSettings({
+                  transitionLayers: Math.max(0, Math.round(Number(e.target.value))),
+                })
+              }
+              className="w-full px-2 py-1 rounded bg-slate-900 border border-slate-800 text-xs text-slate-100"
+            />
+          </div>
+          <div>
+            <label
+              className="text-[11px] text-slate-400 block mb-1"
+              title="Encolhe as camadas base em mm para eliminar pé-de-elefante e folgar encaixes"
+            >
+              Pé-de-Elefante (mm)
+            </label>
+            <input
+              type="number"
+              step={0.05}
+              min={0}
+              max={0.4}
+              value={printSettings.elephantFootCompMm ?? 0}
+              onChange={(e) =>
+                updatePrintSettings({
+                  elephantFootCompMm: Math.max(0, Math.min(0.4, Number(e.target.value))),
+                })
+              }
+              className="w-full px-2 py-1 rounded bg-slate-900 border border-slate-800 text-xs text-slate-100"
+            />
+          </div>
         </div>
       </div>
 
@@ -462,7 +504,7 @@ export const PrinterTab: React.FC<PrinterTabProps> = ({ activeMetrics }) => {
       >
         <div className="grid grid-cols-3 gap-1.5">
           <div>
-            <label className="text-[10px] text-slate-400 block mb-1">Elevação (mm)</label>
+            <label className="text-[10px] text-slate-400 block mb-1">Elev. 1 (mm)</label>
             <input
               type="number"
               step={0.5}
@@ -474,7 +516,7 @@ export const PrinterTab: React.FC<PrinterTabProps> = ({ activeMetrics }) => {
             />
           </div>
           <div>
-            <label className="text-[10px] text-slate-400 block mb-1">Subida (mm/m)</label>
+            <label className="text-[10px] text-slate-400 block mb-1">Sub. 1 (mm/m)</label>
             <input
               type="number"
               step={5}
@@ -486,7 +528,7 @@ export const PrinterTab: React.FC<PrinterTabProps> = ({ activeMetrics }) => {
             />
           </div>
           <div>
-            <label className="text-[10px] text-slate-400 block mb-1">Descida (mm/m)</label>
+            <label className="text-[10px] text-slate-400 block mb-1">Desc. 1 (mm/m)</label>
             <input
               type="number"
               step={10}
@@ -496,6 +538,60 @@ export const PrinterTab: React.FC<PrinterTabProps> = ({ activeMetrics }) => {
               onChange={(e) => updatePrintSettings({ retractSpeedMmMin: Number(e.target.value) })}
               className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-800 text-xs text-slate-100"
             />
+          </div>
+        </div>
+
+        {/* Two-Stage Motion Control (TSMC) */}
+        <div className="pt-1 border-t border-slate-800/70">
+          <div className="flex items-center justify-between text-[10px] text-sky-300 font-semibold mb-1">
+            <span>2º Estágio (TSMC — Rápido após descolar)</span>
+            <span className="text-slate-500 font-normal">0 = desligado</span>
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            <div>
+              <label className="text-[10px] text-slate-400 block mb-1">Elev. 2 (mm)</label>
+              <input
+                type="number"
+                step={0.5}
+                min={0}
+                max={10}
+                value={printSettings.liftDistance2Mm ?? 0}
+                onChange={(e) =>
+                  updatePrintSettings({ liftDistance2Mm: Math.max(0, Number(e.target.value)) })
+                }
+                className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-800 text-xs text-slate-100"
+              />
+            </div>
+            <div>
+              <label className="text-[10px] text-slate-400 block mb-1">Sub. 2 (mm/m)</label>
+              <input
+                type="number"
+                step={10}
+                min={40}
+                max={400}
+                value={printSettings.liftSpeed2MmMin ?? 180}
+                onChange={(e) =>
+                  updatePrintSettings({ liftSpeed2MmMin: Math.max(20, Number(e.target.value)) })
+                }
+                className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-800 text-xs text-slate-100"
+              />
+            </div>
+            <div>
+              <label className="text-[10px] text-slate-400 block mb-1">Desc. 2 (mm/m)</label>
+              <input
+                type="number"
+                step={5}
+                min={20}
+                max={250}
+                value={printSettings.retractSpeed2MmMin ?? 65}
+                onChange={(e) =>
+                  updatePrintSettings({
+                    retractSpeed2MmMin: Math.max(20, Number(e.target.value)),
+                  })
+                }
+                className="w-full px-2 py-1 rounded bg-slate-950 border border-slate-800 text-xs text-slate-100"
+              />
+            </div>
           </div>
         </div>
 

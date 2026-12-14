@@ -11,6 +11,8 @@ import {
   encodeCtbRle7,
   shouldSwapCtbPortraitLcd,
 } from './ctbExporter';
+import { computeLayerExposureSec, erodeMaskByPixels } from './sliceHelpers';
+import type { SlicerWorkerMessage, SlicerWorkerRequest } from './slicerWorker';
 
 export interface PreviewSliceLayer {
   index: number;
@@ -35,6 +37,7 @@ export interface PreviewSliceResult {
   islandLayerIndices: number[];
   islandClusters3D: IslandCluster3D[];
   suctionLayerIndices: number[];
+  suctionClusters3D: IslandCluster3D[];
   totalIslandPixels: number;
   sliceVolumeMl: number;
   durationMs: number;
@@ -328,7 +331,11 @@ function createGpuLayerRenderer(
  * Detects enclosed dark pockets (Suction Cups) on a layer mask using fast border BFS flood-fill.
  * Any dark pixel unreachable from the image border is trapped inside a closed resin ring!
  */
-function markSuctionCupsOnMask(mask: Uint8Array, width: number, height: number): number {
+function markSuctionCupsOnMask(
+  mask: Uint8Array,
+  width: number,
+  height: number
+): { suctionPixels: number; cx: number; cy: number } {
   const total = width * height;
   const visited = new Uint8Array(total);
   const queue = new Int32Array(total);
@@ -361,13 +368,23 @@ function markSuctionCupsOnMask(mask: Uint8Array, width: number, height: number):
   }
 
   let suctionPixels = 0;
+  let sumX = 0;
+  let sumY = 0;
   for (let i = 0; i < total; i++) {
     if (mask[i] === 0 && !visited[i]) {
       mask[i] = 64; // Purple suction cup pocket marker
       suctionPixels++;
+      const x = i % width;
+      const y = (i - x) / width;
+      sumX += x;
+      sumY += y;
     }
   }
-  return suctionPixels;
+  return {
+    suctionPixels,
+    cx: suctionPixels > 0 ? sumX / suctionPixels : width / 2,
+    cy: suctionPixels > 0 ? sumY / suctionPixels : height / 2,
+  };
 }
 
 /**
@@ -391,16 +408,24 @@ export async function slicePlateForPreview(
   const islandLayerIndices: number[] = [];
   const islandClusters3D: IslandCluster3D[] = [];
   const suctionLayerIndices: number[] = [];
+  const suctionClusters3D: IslandCluster3D[] = [];
   let totalIslandPixels = 0;
   let totalLitPixels = 0;
 
   let prevMask: Uint8Array | null = null;
   const pixelAreaMm2 = (printer.widthMm / width) * (printer.depthMm / height);
+  const previewPixelMm = ((printer.widthMm / width) + (printer.depthMm / height)) * 0.5;
+  const previewElephantPx = Math.round(
+    Math.max(0, settings.elephantFootCompMm ?? 0) / Math.max(0.01, previewPixelMm)
+  );
 
   try {
     for (let i = 0; i < layerCount; i++) {
       const zHeightMm = (i + 0.5) * settings.layerHeightMm;
-      const mask = gpu.renderSliceMask(zHeightMm, 1);
+      let mask = gpu.renderSliceMask(zHeightMm, 1);
+      if (previewElephantPx > 0 && i < settings.bottomLayers) {
+        mask = erodeMaskByPixels(mask, width, height, previewElephantPx);
+      }
 
       let litPixels = 0;
       let islandPixels = 0;
@@ -511,9 +536,24 @@ export async function slicePlateForPreview(
 
       let suctionPixels = 0;
       if (litPixels > 80 && i > settings.bottomLayers) {
-        suctionPixels = markSuctionCupsOnMask(mask, width, height);
+        const sc = markSuctionCupsOnMask(mask, width, height);
+        suctionPixels = sc.suctionPixels;
         if (suctionPixels >= 28) {
           suctionLayerIndices.push(i);
+          const worldX = (sc.cx / width - 0.5) * printer.widthMm;
+          const worldZ = (0.5 - sc.cy / height) * printer.depthMm;
+          // Deduplicate pockets within 12mm XZ so we record the LOWEST layer of each closed pocket
+          const alreadyTracked = suctionClusters3D.some(
+            (c) =>
+              Math.hypot(c.worldPoint[0] - worldX, c.worldPoint[2] - worldZ) < 12 &&
+              Math.abs(c.worldPoint[1] - zHeightMm) < 18
+          );
+          if (!alreadyTracked) {
+            suctionClusters3D.push({
+              layerIndex: i,
+              worldPoint: [worldX, zHeightMm, worldZ],
+            });
+          }
         }
       }
 
@@ -541,6 +581,7 @@ export async function slicePlateForPreview(
     islandLayerIndices,
     islandClusters3D,
     suctionLayerIndices,
+    suctionClusters3D,
     totalIslandPixels,
     sliceVolumeMl,
     durationMs: Math.round(performance.now() - t0),
@@ -548,8 +589,92 @@ export async function slicePlateForPreview(
 }
 
 /**
- * Slices a plate at FULL native LCD resolution (e.g. 2560 × 1620 for Creality LD-002H)
- * with optional GPU Anti-Aliasing (1x / 2x / 4x), encodes in CTB RLE7, and returns `.ctb` buffer!
+ * Collects all world-transformed triangle positions (models + supports) into one contiguous
+ * Float32Array for zero-copy transfer to the OffscreenCanvas Web Worker.
+ */
+function collectMergedWorldPositions(plate: Plate): {
+  mergedPositions: Float32Array;
+  maxHeightMm: number;
+} {
+  const chunks: Float32Array[] = [];
+  let totalFloats = 0;
+  let maxHeightMm = 0;
+
+  const tmpMat = new THREE.Matrix4();
+  const tmpPos = new THREE.Vector3();
+  const tmpQuat = new THREE.Quaternion();
+  const tmpEuler = new THREE.Euler();
+  const tmpScale = new THREE.Vector3();
+
+  for (const m of plate.models) {
+    const geo = getGeometry(m.geometryId);
+    if (!geo) continue;
+
+    const bounds = computeRotatedVerticalBounds(geo, m.rotation, m.scale);
+    const topY = m.position[1] + bounds.maxY;
+    if (topY > maxHeightMm) maxHeightMm = topY;
+
+    tmpPos.set(...m.position);
+    tmpEuler.set(...m.rotation);
+    tmpQuat.setFromEuler(tmpEuler);
+    tmpScale.set(...m.scale);
+    tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+    const e = tmpMat.elements;
+
+    const pos = geo.getAttribute('position');
+    const idx = geo.getIndex();
+    const vertCount = idx ? idx.count : pos.count;
+    const arr = new Float32Array(vertCount * 3);
+
+    for (let i = 0; i < vertCount; i++) {
+      const vi = idx ? idx.getX(i) : i;
+      const x = pos.getX(vi);
+      const y = pos.getY(vi);
+      const z = pos.getZ(vi);
+      const o = i * 3;
+      arr[o] = e[0] * x + e[4] * y + e[8] * z + e[12];
+      arr[o + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+      arr[o + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+    }
+    chunks.push(arr);
+    totalFloats += arr.length;
+  }
+
+  const suppGeo = buildSupportsMergedGeometry(
+    plate.supports,
+    plate.trunks,
+    plate.braces,
+    plate.unifiedRaft,
+    plate.raftThicknessMm
+  );
+  if (suppGeo) {
+    const pos = suppGeo.getAttribute('position');
+    const arr = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) {
+      const o = i * 3;
+      arr[o] = pos.getX(i);
+      arr[o + 1] = pos.getY(i);
+      arr[o + 2] = pos.getZ(i);
+    }
+    chunks.push(arr);
+    totalFloats += arr.length;
+    suppGeo.dispose();
+  }
+
+  const mergedPositions = new Float32Array(totalFloats);
+  let offset = 0;
+  for (const c of chunks) {
+    mergedPositions.set(c, offset);
+    offset += c.length;
+  }
+
+  return { mergedPositions, maxHeightMm };
+}
+
+/**
+ * Slices a plate at FULL native LCD resolution (e.g. 1620 × 2560 for Creality LD-002H)
+ * using an OffscreenCanvas Web Worker (keeps UI 100% responsive!), with automatic main-thread
+ * WebGL fallback if OffscreenCanvas is unavailable.
  */
 export async function slicePlateToCTB(
   plate: Plate,
@@ -559,6 +684,64 @@ export async function slicePlateToCTB(
   estimatedCost: number,
   onProgress?: (pct: number, currentLayer: number, totalLayers: number) => void
 ): Promise<{ buffer: ArrayBuffer; layerCount: number; sliceVolumeMl: number; sizeBytes: number }> {
+  const previewLargeRgba = capturePlateThumbnail(plate, printer, 400, 300);
+  const previewSmallRgba = capturePlateThumbnail(plate, printer, 200, 125);
+
+  // 1. Try non-blocking OffscreenCanvas Web Worker first!
+  if (typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined') {
+    try {
+      const { mergedPositions, maxHeightMm } = collectMergedWorldPositions(plate);
+      const workerResult = await new Promise<{
+        buffer: ArrayBuffer;
+        layerCount: number;
+        sliceVolumeMl: number;
+        sizeBytes: number;
+      }>((resolve, reject) => {
+        const worker = new Worker(new URL('./slicerWorker.ts', import.meta.url), {
+          type: 'module',
+        });
+        worker.onmessage = (ev: MessageEvent<SlicerWorkerMessage>) => {
+          const msg = ev.data;
+          if (msg.type === 'progress') {
+            onProgress?.(msg.pct, msg.currentLayer, msg.totalLayers);
+          } else if (msg.type === 'done') {
+            worker.terminate();
+            resolve({
+              buffer: msg.buffer,
+              layerCount: msg.layerCount,
+              sliceVolumeMl: msg.sliceVolumeMl,
+              sizeBytes: msg.sizeBytes,
+            });
+          } else if (msg.type === 'error') {
+            worker.terminate();
+            reject(new Error(msg.message));
+          }
+        };
+        worker.onerror = (err) => {
+          worker.terminate();
+          reject(new Error(err.message || 'Worker WebGL error'));
+        };
+
+        const req: SlicerWorkerRequest = {
+          plateName: plate.name,
+          printer,
+          settings,
+          estimatedTimeSec,
+          estimatedCost,
+          maxHeightMm,
+          mergedPositions,
+          previewLargeRgba,
+          previewSmallRgba,
+        };
+        worker.postMessage(req, [mergedPositions.buffer]);
+      });
+      return workerResult;
+    } catch {
+      // Fall through cleanly to main-thread GPU slicer
+    }
+  }
+
+  // 2. Main-thread WebGL fallback
   const isPortraitLcd = shouldSwapCtbPortraitLcd(printer);
   const width = isPortraitLcd ? Math.min(printer.resX, printer.resY) : printer.resX;
   const height = isPortraitLcd ? Math.max(printer.resX, printer.resY) : printer.resY;
@@ -566,6 +749,10 @@ export async function slicePlateToCTB(
 
   const gpu = createGpuLayerRenderer(plate, printer, width, height, isPortraitLcd);
   const layerCount = Math.max(1, Math.ceil(gpu.maxHeightMm / Math.max(0.01, settings.layerHeightMm)));
+  const pxMm = ((printer.widthMm / width) + (printer.depthMm / height)) * 0.5;
+  const elephantRadiusPx = Math.round(
+    Math.max(0, settings.elephantFootCompMm ?? 0) / Math.max(0.005, pxMm)
+  );
 
   const ctbLayers: CTBSlicedLayer[] = [];
   let totalLitPixels = 0;
@@ -573,14 +760,16 @@ export async function slicePlateToCTB(
   try {
     for (let i = 0; i < layerCount; i++) {
       const zHeightMm = (i + 0.5) * settings.layerHeightMm;
-      const mask = gpu.renderSliceMask(zHeightMm, aa);
+      let mask = gpu.renderSliceMask(zHeightMm, aa);
+      if (elephantRadiusPx > 0 && i < settings.bottomLayers) {
+        mask = erodeMaskByPixels(mask, width, height, elephantRadiusPx);
+      }
       const { rle, litPixels } = encodeCtbRle7(mask);
       totalLitPixels += litPixels;
 
-      const isBottom = i < settings.bottomLayers;
       ctbLayers.push({
         zHeightMm,
-        exposureTimeSec: isBottom ? settings.bottomExposureSec : settings.normalExposureSec,
+        exposureTimeSec: computeLayerExposureSec(i, settings),
         lightOffTimeSec: settings.lightOffDelaySec,
         rleData: rle,
         litPixels,
@@ -597,9 +786,6 @@ export async function slicePlateToCTB(
 
   const pixelAreaMm2 = (printer.widthMm / width) * (printer.depthMm / height);
   const sliceVolumeMl = (totalLitPixels * pixelAreaMm2 * settings.layerHeightMm) / 1000;
-
-  const previewLargeRgba = capturePlateThumbnail(plate, printer, 400, 300);
-  const previewSmallRgba = capturePlateThumbnail(plate, printer, 200, 125);
 
   const buffer = buildCTBFileBuffer({
     plateName: plate.name,

@@ -298,29 +298,34 @@ export function buildCTBFileBuffer(input: CTBExportInput): ArrayBuffer {
   view.setFloat32(p + 0x24, settings.lightOffDelaySec, true);  // LightOffDelay
   view.setUint32(p + 0x28, settings.bottomLayers, true);
 
-  // 5. SlicerInfo (76 bytes) + ASCII MachineName
+  // 5. SlicerInfo (76 bytes) + ASCII MachineName (including TSMC 2-stage motion + Transition Layers)
+  const liftDist2 = Math.max(0, settings.liftDistance2Mm ?? 0);
+  const liftSpeed2 = liftDist2 > 0 ? Math.max(20, settings.liftSpeed2MmMin ?? 180) : 0;
+  const retractSpeed2 = liftDist2 > 0 ? Math.max(20, settings.retractSpeed2MmMin ?? 65) : 0;
+  const transitionCount = Math.max(0, Math.round(settings.transitionLayers ?? 0));
+
   const s = slicerInfoOffset;
-  view.setFloat32(s + 0x00, 0, true); // BottomLiftHeight2
-  view.setFloat32(s + 0x04, 0, true); // BottomLiftSpeed2
-  view.setFloat32(s + 0x08, 0, true); // LiftHeight2
-  view.setFloat32(s + 0x0c, 0, true); // LiftSpeed2
-  view.setFloat32(s + 0x10, 0, true); // RetractHeight2
-  view.setFloat32(s + 0x14, 0, true); // RetractSpeed2
-  view.setFloat32(s + 0x18, 0, true); // RestTimeAfterLift
+  view.setFloat32(s + 0x00, liftDist2, true);      // BottomLiftHeight2
+  view.setFloat32(s + 0x04, liftSpeed2, true);     // BottomLiftSpeed2
+  view.setFloat32(s + 0x08, liftDist2, true);      // LiftHeight2
+  view.setFloat32(s + 0x0c, liftSpeed2, true);     // LiftSpeed2
+  view.setFloat32(s + 0x10, liftDist2, true);      // RetractHeight2
+  view.setFloat32(s + 0x14, retractSpeed2, true);  // RetractSpeed2
+  view.setFloat32(s + 0x18, 0, true);              // RestTimeAfterLift
   view.setUint32(s + 0x1c, machineNameOffset, true);
   view.setUint32(s + 0x20, machineNameBytes.byteLength, true);
   view.setUint8(s + 0x24, (settings.antiAliasingLevel ?? 1) > 1 ? 0x0f : 0x07); // AntiAliasFlag
-  view.setUint16(s + 0x25, 0, true);  // Padding
-  view.setUint8(s + 0x27, 0x30);      // PerLayerSettings = 0x30 for CTB v3
+  view.setUint16(s + 0x25, 0, true);               // Padding
+  view.setUint8(s + 0x27, 0x30);                   // PerLayerSettings = 0x30 for CTB v3
   view.setUint32(s + 0x28, Math.floor(Date.now() / 60000) >>> 0, true); // ModifiedTimestampMinutes
   view.setUint32(s + 0x2c, settings.antiAliasingLevel ?? 1, true);      // User AntiAliasLevel
-  view.setUint32(s + 0x30, 0x01060300, true); // SoftwareVersion 1.6.3 (CTB v3 standard)
-  view.setFloat32(s + 0x34, 0, true); // RestTimeAfterRetract
-  view.setFloat32(s + 0x38, 0, true); // RestTimeAfterLift2
-  view.setUint32(s + 0x3c, 0, true);  // TransitionLayerCount
-  view.setUint32(s + 0x40, 0, true);  // PrintParametersV4Address (0 for v3)
-  view.setUint32(s + 0x44, 0, true);  // Padding2
-  view.setUint32(s + 0x48, 0, true);  // Padding3
+  view.setUint32(s + 0x30, 0x01060300, true);      // SoftwareVersion 1.6.3 (CTB v3 standard)
+  view.setFloat32(s + 0x34, 0, true);              // RestTimeAfterRetract
+  view.setFloat32(s + 0x38, 0, true);              // RestTimeAfterLift2
+  view.setUint32(s + 0x3c, transitionCount, true); // TransitionLayerCount
+  view.setUint32(s + 0x40, 0, true);               // PrintParametersV4Address (0 for v3)
+  view.setUint32(s + 0x44, 0, true);               // Padding2
+  view.setUint32(s + 0x48, 0, true);               // Padding3
   bytes.set(machineNameBytes, machineNameOffset);
 
   // 6. Layer Definitions Table (36B each) + Per-Layer LayerDefEx (84B) + Encrypted RLE7 Data
@@ -346,13 +351,13 @@ export function buildCTBFileBuffer(input: CTBExportInput): ArrayBuffer {
     // Write LayerDefEx immediately before RLE data (84 bytes: 36B LayerDef copy + 48B extended)
     bytes.set(bytes.subarray(defOff, defOff + LAYER_DEF_SIZE), layerExOff);
     view.setUint32(layerExOff + 0x24, LAYER_DEF_EX_SIZE + rleSize, true); // TotalSize
-    view.setFloat32(layerExOff + 0x28, settings.liftDistanceMm, true);    // LiftHeight
-    view.setFloat32(layerExOff + 0x2c, settings.liftSpeedMmMin, true);    // LiftSpeed
-    view.setFloat32(layerExOff + 0x30, 0, true);                          // LiftHeight2
-    view.setFloat32(layerExOff + 0x34, 0, true);                          // LiftSpeed2
-    view.setFloat32(layerExOff + 0x38, settings.retractSpeedMmMin, true); // RetractSpeed
-    view.setFloat32(layerExOff + 0x3c, 0, true);                          // RetractHeight2
-    view.setFloat32(layerExOff + 0x40, 0, true);                          // RetractSpeed2
+    view.setFloat32(layerExOff + 0x28, settings.liftDistanceMm, true);    // LiftHeight (Stage 1)
+    view.setFloat32(layerExOff + 0x2c, settings.liftSpeedMmMin, true);    // LiftSpeed (Stage 1)
+    view.setFloat32(layerExOff + 0x30, liftDist2, true);                  // LiftHeight2 (Stage 2)
+    view.setFloat32(layerExOff + 0x34, liftSpeed2, true);                 // LiftSpeed2 (Stage 2)
+    view.setFloat32(layerExOff + 0x38, settings.retractSpeedMmMin, true); // RetractSpeed (Stage 1)
+    view.setFloat32(layerExOff + 0x3c, liftDist2, true);                  // RetractHeight2 (Stage 2)
+    view.setFloat32(layerExOff + 0x40, retractSpeed2, true);              // RetractSpeed2 (Stage 2)
     view.setFloat32(layerExOff + 0x44, 0, true);                          // RestTimeBeforeLift
     view.setFloat32(layerExOff + 0x48, 0, true);                          // RestTimeAfterLift
     view.setFloat32(layerExOff + 0x4c, 0, true);                          // RestTimeAfterRetract
