@@ -64,16 +64,16 @@ const STEPS: TutorialStep[] = [
     icon: <Move3d className="w-6 h-6 text-slate-950" />,
     bullets: [
       {
-        label: 'Controles do Mouse',
-        detail: 'Botão esquerdo gira a câmera • Botão direito move (pan) • Scroll dá zoom.',
+        label: 'Controles do Mouse & Painel Recolhível',
+        detail: 'Botão esquerdo gira • Direito move • Scroll dá zoom. Recolha o painel direito (ícone no topo) para ganhar mais tela 3D!',
       },
       {
-        label: 'Ferramentas rápidas',
-        detail: 'Seleção (Q), Mover (W), Girar (E) e Escala (R). No painel "Modelo", digite a medida exata em mm.',
+        label: 'Copiar/Colar e Mover entre Placas',
+        detail: 'Use Ctrl+C e Ctrl+V (várias vezes!) para encher a placa sem sobrepor, ou "Mover p/ Placa..." no topo do 3D.',
       },
       {
-        label: 'Ver Montada & Multi-Seleção',
-        detail: 'Use "Ver Montada" (dock inferior) para medir a altura total da figura e escalar todas as peças juntas.',
+        label: 'Escala Exata, +5mm Acumulativo & Ver Montada',
+        detail: 'Clique várias vezes em "+5mm" para subir mais a peça. Use "Ver Montada" para medir e escalar estátuas cortadas juntas.',
       },
     ],
     tip: 'Ao olhar a peça por baixo, a mesa some automaticamente para você enxergar cada overhang!',
@@ -88,16 +88,16 @@ const STEPS: TutorialStep[] = [
     icon: <Sparkles className="w-6 h-6 text-slate-950" />,
     bullets: [
       {
-        label: 'Botão Mágica',
-        detail: 'Calcula a rotação ideal, distribui peças automaticamente em placas e cria suportes em árvore com raft.',
+        label: 'Botão Mágica (no topo e na dock inferior)',
+        detail: 'Calcula a rotação ideal, distribui peças em placas e cria suportes em árvore — acessível mesmo com o painel recolhido.',
       },
       {
-        label: 'Suporte Manual (+ Sup. • Tecla A)',
-        detail: 'Clique em qualquer ponto da peça para adicionar um suporte individual sem atravessar o modelo.',
+        label: 'Ajustes Finos (Calibração Persistente)',
+        detail: 'Calibre Penetração na Peça, Reforço p/ Peças Sólidas, Elevação Z e Raft — seus valores ficam salvos como padrão automático!',
       },
       {
-        label: 'Micro-Suporte (Micro • Tecla M) e Remover (X)',
-        detail: 'Use Micro (Ø 0,20 mm peça-para-peça) em pontinhas minúsculas e Remover (X) para apagar suportes.',
+        label: 'Suporte Manual (+ Sup. A), Micro (M) e Deletar (X)',
+        detail: 'Adicione suportes individuais (A), Micro-Suportes Ø 0,20 mm peça-para-peça (M) ou remova clicando (X).',
       },
     ],
     tip: 'Pontas laranjas indicam ilhas flutuantes protegidas — os pontos mais críticos da impressão.',
@@ -144,8 +144,8 @@ const STEPS: TutorialStep[] = [
         detail: 'Ajuste altura de camada, exposição normal/base, camadas base e velocidades de elevação.',
       },
       {
-        label: 'Fluxo Multi-Placas',
-        detail: 'Crie várias mesas no topo e clique em "Todas" para ver o consumo total de resina, tempo e custo.',
+        label: 'Tempo Realista & Fluxo Multi-Placas',
+        detail: 'O tempo já calcula aceleração real do motor Z. Clique no resumo consolidado no topo direito para expandir cada placa.',
       },
     ],
     tip: 'O resumo consolidado no topo direito soma resina, tempo e custo de todas as placas do projeto.',

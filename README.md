@@ -1,51 +1,54 @@
 # ResinFlow — Slicer Web Multi-Placas para Impressão 3D em Resina (SLA/MSLA)
 
-> Slicer web 100% local, open-source e acelerado por GPU (WebGL), criado para eliminar paywalls de recursos essenciais na preparação de impressões 3D em resina — com workflow **multi-placas**, **suportes inteligentes econômicos**, **vazamento de peças (hollowing)**, **furos de drenagem** e **exportação nativa `.ctb`**.
+> Slicer web 100% local no navegador, open-source e acelerado por GPU (WebGL), criado para eliminar paywalls de recursos essenciais na preparação de impressões 3D em resina — com workflow **multi-placas**, **suportes inteligentes calibráveis**, **importação nativa `.chitubox`**, **vazamento de peças (hollowing)**, **pintura para divisão de partes** e **exportação `.ctb` v3 validada em hardware real (Creality LD-002H)**.
 
 **Versão Online (Gratuita):** [https://medrumps.github.io/Slicer/](https://medrumps.github.io/Slicer/)
-
-[![Deploy to Netlify](https://www.netlify.com/img/deploy/button.svg)](https://app.netlify.com/start/deploy?repository=https://github.com/medrumps/Slicer)
 
 ---
 
 ## Principais Recursos
 
-### 1. Workflow Multi-Placas & Cálculo Consolidado
-- Prepare e organize vários modelos simultaneamente em **múltiplas mesas de impressão** no mesmo projeto (com **Visão Geral 3D** de todas as placas lado a lado).
-- **Painel Consolidado em Tempo Real:** calcula automaticamente o volume exato de cada malha + suportes, somando **consumo de resina (mL)**, **tempo estimado** e **custo (R\$)** por placa e no total do projeto.
-- **Auto-Nesting 2D Compacto & Empacotamento Estrito:** encaixa as peças pelo contorno rotacionado real, alinhando o eixo maior ao lado mais largo da mesa e distribuindo excessos para novas placas sem nunca deixar peças fora da área útil.
-- **Perfis de Impressora:** pré-configurado para **Creality LD-002H** (`130 × 82 × 160 mm`, `2560 × 1620 px`, `0.051 mm` XY, saída `.ctb`), além de perfis para Elegoo Mars 4, Elegoo Saturn 3 e Anycubic Photon Mono 2.
+### 1. Workflow Multi-Placas, Copiar/Colar & Cálculo Realista
+- **Múltiplas Placas no Mesmo Projeto:** organize peças em quantas mesas precisar, com **Visão Geral 3D** lado a lado e **Resumo Consolidado** expansível (resina em mL, tempo total e custo em R\$).
+- **Copiar & Colar (`Ctrl+C` / `Ctrl+V` / `Ctrl+D`):** replique uma ou várias peças selecionadas para encher uma placa inteira automaticamente em espaços livres sem sobreposição — ou cole direto em outra placa!
+- **Mover entre Placas em 1 Clique:** menu rápido **`Mover p/ Placa...`** no topo do viewport 3D (com opção `+ Criar Nova Placa`) que move uma ou várias peças sem sobrepor as existentes.
+- **Prévia da Figura Montada (*Ver Montada*):** reconstrói estátuas fatiadas usando as coordenadas originais dos STLs (com botão `Girar 90°` para STLs Y-up do ZBrush), exibe a altura final montada em mm e permite escalar todas as peças proporcionalmente juntas.
+- **Estimativa Realista de Tempo MSLA:** modelagem física trapezoidal de aceleração/desaceleração do motor de passo do eixo Z (`~3,5 mm/s²`), latência por camada do firmware Chitu/USB/LCD e tempo de homing/park.
+- **23 Impressoras + Perfis de Resina Personalizados:** inclui Creality (LD-002H padrão com resina **Acqua Art**, Halot-One, Halot-Mage 8K/Pro/14K), Elegoo, Anycubic, Phrozen e Uniformation, além de cadastro de impressoras e resinas customizadas salvas no `localStorage`.
 
-### 2. Motor de Suportes Inteligentes e Econômicos
-- **Análise Geométrica via BVH:** detecção automática de **ilhas** (mínimos locais) e **overhangs críticos**, com **Mapa de Calor de Overhangs** direto sobre a peça 3D.
-- **Fusão em Árvore (Economia de Resina):** agrupa pontas próximas em troncos compartilhados com desvio de colisão na malha, reduzindo significativamente o consumo de resina (exibindo a `% de economia` em tempo real).
-- **Conexões Cruzadas (*Cross-Bracing*):** travamentos diagonais automáticos entre troncos próximos para alta rigidez com pilares mais finos.
-- **Recursos Pro de Suporte:**
-  - **Raft Unificado Chanfrado 45°:** base contínua com borda chanfrada para facilitar a remoção com espátula.
-  - **Mini-Suportes (Peça-para-Peça):** apoia pequenas ilhas superiores diretamente na própria peça.
-  - **Suportes Internos:** opção dedicada para sustentar o teto interno de peças vazadas.
-  - **Edição Manual:** adicione/remova suportes clicando na malha, ou use `Shift + Clique` em 2+ suportes para **Fundir** ou **Conectar** manualmente.
-- **Sincronização Inteligente:** mover a peça em X, Y ou Z move/estica os suportes juntos mantendo as bases na placa; alterar rotação ou escala limpa automaticamente os suportes antigos.
+### 2. Importação Nativa `.STL`, `.OBJ` e `.CHITUBOX` + Drag-and-Drop
+- **Arraste e Solte em Qualquer Lugar da Janela:** proteção global contra navegação acidental e overlay sem flicker (`pointer-events-none`).
+- **Importador Binário `.chitubox`:** lê tanto as malhas 3D quanto os suportes paramétricos já existentes no projeto `.chitubox`, convertendo-os em suportes nativos editáveis no ResinFlow.
+- **Projetos `.resinflow` com compressão GZIP:** salve e reabra projetos multi-placas pesados sem travar o navegador.
 
-### 3. Vazar Peça (*Hollowing*), Furos de Drenagem & Inspeção Interna
-- **Hollowing via Voxel SDF + *Surface Nets*:** gera a cavidade interna com espessura de parede configurável (`1.0 mm` – `4.5 mm`) preservando 100% dos detalhes externos da peça e recalculando a economia de resina na hora.
-- **Furos de Drenagem Reais (CSG):** clique diretamente na superfície da peça no 3D para perfurar fisicamente a parede até a cavidade interna (`Ø 2.0 mm` – `7.0 mm`).
-- **Inspeção Interna Confiável:** slider de **Corte Horizontal (Z)** com **preenchimento sólido via GPU Stencil** (mostrando a espessura real da parede) e **Modo Raio-X**.
+### 3. Motor de Suportes Inteligentes, Calibração Fina & Micro-Suportes
+- **Detecção Topológica Exata de Ilhas + Filtro de Proeminência (5 raios):** protege ilhas reais (como pontas de armas e detalhes suspensos) sem gerar ruído excessivo em micro-rugas de esculturas ZBrush.
+- **Fusão em Árvore Econômica & Travas Cruzadas Limpas:** até 7 pontas por tronco com desvio de colisão na malha (nunca atravessa a peça) e travamento cruzado inteligente apenas em troncos altos.
+- **Penetração na Peça + Reforço Automático para Peças Sólidas:** penetração configurável (`0,00 – 0,60 mm`) ao longo da normal para fundir 3–5 camadas sólidas na parede e reforço automático nas âncoras inferiores de peças sólidas pesadas.
+- **Painel de Ajustes Finos (Calibração) com Salvamento Automático:** calibre **Penetração na Peça**, **Reforço Peças Sólidas (%)**, **Comprimento da Ponta**, **Elevação Z**, **Espessura do Raft**, **Base do Tronco** e **Espessura das Travas**. Tudo fica salvo automaticamente no navegador e passa a valer para **Mágica**, **Gerar na Posição Atual**, **Gerar em Todas**, **+ Sup.** e **Micro**.
+- **Edição Manual Completa:**
+  - **`+ Sup.` (`A`):** suporte individual livre de colisão.
+  - **`Micro` (`M`):** micro-suporte ultra-fino (`Ø 0,20 mm`) peça-para-peça ideal para detalhes minúsculos e fendas apertadas.
+  - **`- Sup.` (`X`):** remove suportes individuais com 1 clique.
+  - **`Shift + Clique`** em 2+ suportes para **Fundir** ou **Conectar** manualmente.
+- **Botão `+5mm` Acumulativo:** cada clique sobe a(s) peça(s) `+Xmm` adicionais (`0 → 5 → 10 → 15 mm...`) evitando que a base da peça se funda com o raft.
 
-### 4. Orientação, Corte & Segurança
-- **Rotação Ideal Automática + Botão Mágica (estilo Lychee):** avalia dezenas de orientações 3D protegendo áreas de alto detalhe (rostos, dedos, pontas de penas) e minimizando ilhas e sucção no FEP.
-- **Trava de Segurança de Placa (`Z ≥ 0`):** impede em tempo real que qualquer peça (mesmo rotacionada) afunde abaixo da mesa de impressão.
-- **Corte com Pino de Encaixe (*Cut & Key*):** divide peças grandes horizontalmente já gerando pino cilíndrico + encaixe com folga de `0,25 mm`, podendo enviar a metade superior automaticamente para uma nova placa.
-- **Produtividade:** `Ctrl+Z` / `Ctrl+Y` (Desfazer/Refazer) e **Salvar / Abrir Projeto (`.resinflow`)**.
+### 4. Interface Limpa, Painel Recolhível & Inspeção 3D
+- **Painel Lateral Recolhível (Modo Gaveta):** recolha o inspetor direito em uma barra fina de ícones para ganhar +280 px de viewport 3D, mantendo o atalho **Mágica** e ações rápidas sempre acessíveis na dock inferior.
+- **Menus Colapsáveis (*Accordions*) com Badges ao Vivo:** ações principais (`Mágica`, `Gerar na Posição Atual`, `Limpar`) fixas no topo sem precisar rolar, e seções avançadas recolhíveis.
+- **Mesa Invisível ao Olhar por Baixo:** ao inclinar a câmera abaixo da mesa (`Y < 1 mm`), a placa e a grade somem automaticamente para inspecionar overhangs por baixo sem obstrução.
+- **Barra Vertical `CAMADA` Sincronizada:** sempre visível no viewport 3D — corta a peça **e todos os suportes/travas/raft** na mesma altura em tempo real, com preenchimento sólido via GPU Stencil.
+- **Tutorial Interativo no Primeiro Acesso:** guia de 6 passos que abre automaticamente apenas na primeira visita (com botão **Pular tutorial** e botão **`?` Tutorial** na barra superior para rever quando quiser).
 
-### 5. Fatiador GPU & Exportação Nativa `.ctb`
-- **Fatiamento Camada a Camada na GPU (WebGL Stencil):** fatia modelos, cavidades vazadas, furos de drenagem e suportes com precisão real.
-- **Anti-Aliasing GPU (`1x / 2x / 4x`):** supersampling sub-pixel gravado em 7 bits de cinza no formato RLE7 do `.ctb`.
-- **Diagnóstico Pós-Fatiamento (estilo UVtools):**
-  - **Detecção de Ilhas** (destaque em vermelho) com correção em 1 clique (**Suportar** ou **Limpar Pixels Soltos**).
-  - **Detecção de Ventosas (*Suction Cups*)** (destaque em roxo) apontando exatamente as camadas com bolsões fechados de sucção no FEP.
-- **Bloqueio de Segurança Pré-Fatiamento:** destaca em vermelho peças fora da mesa e bloqueia a exportação `.ctb` até o ajuste (com botão **Auto-Centralizar na Mesa** em 1 clique).
-- **Exportação Flexível:** exporta `.ctb` v2 nativo (com miniatura 3D RGB565 para a tela da impressora), **exportação em lote** de todas as placas de uma vez, ou exportação da placa suportada em `.stl`.
+### 5. Vazar Peça (*Hollowing*), Pintura 3D & Corte com Pino
+- **Vazar Peça (Voxel SDF + *Surface Nets*) com Progresso Animado:** gera cavidade interna mantendo 100% dos detalhes externos, com perfuração incremental de **Furos de Drenagem** (CSG) sem lag.
+- **Pintar & Dividir Partes (`P`):** pincel 3D, **Auto-Pintar** por regiões, unificação de regiões selecionadas e divisão em múltiplas peças fechadas (tampadas).
+- **Corte com Pino de Encaixe (*Cut & Key*):** divide peças grandes horizontalmente já criando pino + encaixe (`+0,25 mm` de folga) e enviando a metade superior para nova placa.
+
+### 6. Fatiador GPU & Exportação Nativa `.ctb` v3
+- **Fatiamento Camada a Camada na GPU (WebGL Stencil):** fatia modelos, cavidades vazadas, furos e suportes (com penetração real) com **Anti-Aliasing GPU (`1x / 2x / 4x`)**.
+- **Diagnóstico Pós-Fatiamento (estilo UVtools):** detecta **Ilhas** (vermelho) com botão **Suportar Todas as Ilhas** em 1 clique e **Ventosas** (roxo).
+- **Exportador Binário `.ctb` v3 (compatível com UVtools / ChiTuBox / Creality LD-002H):** cabeçalho oficial de 112 bytes, `SlicerInfo`, `LayerDefEx` (84B/camada), criptografia XOR Chitu, miniaturas RGB15 RLE (`400×300` e `200×125`) e orientação nativa de LCD retrato (`1620×2560` na LD-002H), com suporte a **exportação em lote** de todas as placas.
 
 ---
 
@@ -75,12 +78,19 @@ npm run preview
 
 | Tecla | Ação |
 | :--- | :--- |
-| `Q` | Ferramenta Selecionar |
+| `Q` / `Esc` | Ferramenta Selecionar (sai da ferramenta atual) |
 | `W` | Mover modelo (Gizmo 3D) |
 | `E` | Rotacionar modelo (Gizmo 3D) |
 | `R` | Escalar modelo (Gizmo 3D) |
-| `Shift + Clique` | Selecionar múltiplos suportes (para Fundir / Conectar) |
-| `Delete` / `Backspace` | Remover modelo ou suportes selecionados |
+| `A` | Adicionar Suporte Manual |
+| `M` | Adicionar Micro-Suporte Peça-para-Peça (`Ø 0,20 mm`) |
+| `X` | Deletar Suporte Individual |
+| `P` | Pincel 3D (Pintar & Dividir Partes) |
+| `Ctrl + C` | Copiar peça(s) selecionada(s) |
+| `Ctrl + V` | Colar na placa ativa (posiciona automaticamente sem sobrepor) |
+| `Ctrl + D` | Duplicar peça selecionada |
+| `Shift + Clique` | Selecionar múltiplos suportes (Fundir/Conectar) ou múltiplas peças |
+| `Delete` / `Backspace` | Remover modelo(s) ou suportes selecionados |
 | `Ctrl + Z` | Desfazer |
 | `Ctrl + Y` / `Ctrl + Shift + Z` | Refazer |
 
@@ -91,43 +101,49 @@ npm run preview
 ```text
 src/
 ├── components/
-│   ├── TopBar.tsx                  # Abas multi-placas, Undo/Redo, .resinflow, STL e Fatiar (.ctb)
-│   ├── LeftToolbar.tsx             # Ferramentas 3D, suportes manuais, furos, Raio-X e Overhangs
-│   ├── Viewport3D.tsx              # Loop WebGL, interações 3D, pincel de pintura e gizmos
-│   ├── RightPanel.tsx              # Container do inspetor lateral e seletor de abas
-│   ├── SlicePreviewModal.tsx       # Preview 2D LCD, ilhas, ventosas, AA e exportação .ctb em lote
-│   ├── inspector/                  # Módulos do painel lateral direito
-│   │   ├── ConsolidatedSummary.tsx # KPIs consolidados de resina, tempo e custo
-│   │   ├── SupportsTab.tsx         # Presets, geração inteligente e fusão manual de suportes
-│   │   ├── HollowTab.tsx           # Vazamento, furos de drenagem e corte de inspeção
-│   │   ├── PaintSplitCard.tsx      # Pincel 3D, Auto-Pintar, Unificar regiões e Dividir Peça
-│   │   ├── ModelTab.tsx            # Dimensões exatas (mm), Single/Multi, Auto-Orientar e Cut & Key
-│   │   └── PrinterTab.tsx          # Perfis de impressora, camada, exposição e custo da resina
-│   └── viewport/                   # Módulos auxiliares do Viewport 3D
-│       ├── buildPlateStage.ts      # Construtor Three.js puro (mesa, modelos, suportes, rafts, stencil)
-│       └── ViewportOverlays.tsx    # HUD superior, banners de ferramentas, legenda e dropzone
+│   ├── TopBar.tsx                      # Abas multi-placas, Undo/Redo, .resinflow, STL, Fatiar (.ctb) e Tutorial (?)
+│   ├── LeftToolbar.tsx                 # Ferramentas 3D (Q/W/E/R), Suportes (A/M/X), Furo e Pintar (P)
+│   ├── Viewport3D.tsx                  # Loop WebGL, drag-and-drop, auto-hide da placa por baixo, clipping e gizmos
+│   ├── RightPanel.tsx                  # Painel lateral recolhível (gaveta + barra de ícones) e abas
+│   ├── SlicePreviewModal.tsx           # Preview 2D LCD, ilhas, ventosas, AA e exportação .ctb v3 em lote
+│   ├── OnboardingTutorialModal.tsx     # Tutorial interativo de 6 passos (primeiro acesso + botão pular/rever)
+│   ├── inspector/                      # Módulos do painel lateral direito
+│   │   ├── CollapsibleSection.tsx      # Accordion reutilizável com badges ao vivo
+│   │   ├── ConsolidatedSummary.tsx     # KPIs consolidados compactos e detalhamento expansível por placa
+│   │   ├── SupportsTab.tsx             # Presets, Mágica, sliders, Ajustes Finos (calibração) e edição manual
+│   │   ├── HollowTab.tsx               # Vazamento, economia de resina e furos de drenagem
+│   │   ├── PaintSplitCard.tsx          # Pincel 3D, Auto-Pintar, Unificar regiões e Dividir Peça
+│   │   ├── ModelTab.tsx                # Dimensões exatas (mm), Single/Multi, Auto-Orientar, Pintar e Cut & Key
+│   │   └── PrinterTab.tsx              # 23 impressoras + custom, perfis de resina, exposição e movimento Z
+│   └── viewport/                       # Módulos auxiliares do Viewport 3D
+│       ├── buildPlateStage.ts          # Construtor Three.js (mesa FrontSide, modelos, suportes com penetração, stencil)
+│       ├── buildAssemblyStage.ts       # Prévia 3D da figura montada com régua de altura
+│       └── ViewportOverlays.tsx        # Copiar/Colar, Mover p/ Placa, dock inferior com Mágica e barra CAMADA
 ├── engine/
-│   ├── geometryUtils.ts            # Loaders STL/OBJ, volume exato, raft 45° e exportador STL
-│   ├── supportEngine.ts            # Análise BVH, árvores fundidas, conexões cruzadas e mini-suportes
-│   ├── hollowEngine.ts             # Voxel SDF + Surface Nets + CSG para furos de drenagem
-│   ├── paintSplitEngine.ts         # Segmentação automática, pincel 3D e divisão com fechamento de malha
-│   ├── orientEngine.ts             # Auto-orientação 3D protegendo detalhes e pontas
-│   ├── cutEngine.ts                # Corte horizontal CSG com pino/encaixe (Cut & Key)
-│   ├── nestingEngine.ts            # Empacotamento 2D compacto multi-placas e checagem de limites
-│   ├── gpuSlicer.ts                # Fatiador WebGL Stencil, AA 1x/2x/4x, ilhas e ventosas
-│   ├── ctbExporter.ts              # Codificador binário CTB v2 (RLE7 + miniatura RGB565)
-│   ├── metrics.ts                  # Cálculo de resina, camadas, tempo e custo
-│   └── projectIO.ts                # Serialização / carregamento de projetos .resinflow
+│   ├── geometryUtils.ts                # Loaders STL/OBJ, volume exato, penetração de ponta, raft 45° e STL export
+│   ├── chituboxParser.ts               # Importador binário nativo de arquivos .chitubox (malhas + suportes)
+│   ├── supportEngine.ts                # Ilhas topológicas (5 raios), reforço p/ peças sólidas, árvores e micro-suportes
+│   ├── hollowEngine.ts                 # Voxel SDF (3 eixos) + Surface Nets + CSG incremental para furos
+│   ├── paintSplitEngine.ts             # Segmentação K-Means rápida, pincel 3D e divisão com fechamento multi-loop
+│   ├── orientEngine.ts                 # Auto-orientação 3D com detecção de base plana (Z-up e ZBrush Y-up)
+│   ├── assemblyEngine.ts               # Reconstrução de coordenadas originais e escala unificada
+│   ├── cutEngine.ts                    # Corte horizontal CSG com pino/encaixe (Cut & Key)
+│   ├── nestingEngine.ts                # Empacotamento 2D compacto multi-placas e checagem de limites
+│   ├── gpuSlicer.ts                    # Fatiador WebGL Stencil (retrato/paisagem), AA 1x/2x/4x, ilhas e ventosas
+│   ├── ctbExporter.ts                  # Codificador binário CTB v3 (112B header, SlicerInfo, LayerDefEx, XOR, RLE7)
+│   ├── metrics.ts                      # Estimador calibrado com aceleração trapezoidal do eixo Z + resina/custo
+│   └── projectIO.ts                    # Serialização GZIP / carregamento de projetos .resinflow
 ├── store/
-│   ├── useSlicerStore.ts           # Composição Zustand dos slices
-│   ├── storeHelpers.ts             # Tipos de estado, snapshots Undo/Redo e helpers compartilhados
+│   ├── useSlicerStore.ts               # Composição Zustand dos slices + defaults persistidos
+│   ├── storeHelpers.ts                 # Tipos de estado, snapshots Undo/Redo e helpers compartilhados
 │   └── slices/
-│       ├── plateSlice.ts           # Placas, seleção Single/Multi, histórico e salvar/carregar
-│       ├── modelSlice.ts           # Modelos, dimensões proporcionais, escala multi-placa, nesting e corte
-│       ├── hollowAndPaintSlice.ts  # Vazamento, furos de drenagem e pintura/divisão de regiões
-│       └── supportSlice.ts         # Geração, edição manual (A/X), fusão e conexão de suportes
+│       ├── plateSlice.ts               # Placas, impressoras/resinas, histórico e projetos .resinflow
+│       ├── modelSlice.ts               # Modelos, Ctrl+C/Ctrl+V, Mover p/ Placa, +5mm acumulativo, escala e corte
+│       ├── hollowAndPaintSlice.ts      # Vazamento animado, furos de drenagem e pintura/divisão
+│       └── supportSlice.ts             # Geração com auto-lift, edição manual (A/M/X), fusão e conexão
 └── types/
-    └── slicer.ts                   # Interfaces e perfis de impressoras/suportes
+    ├── presets.ts                      # 23 impressoras + 7 perfis de resina (padrão Acqua Art LD-002H)
+    └── slicer.ts                       # Interfaces, presets de suporte e persistência de calibração
 ```
 
 ## Stack Tecnológica
