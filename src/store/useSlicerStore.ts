@@ -33,6 +33,7 @@ export const useSlicerStore = create<SlicerState>((...a) => ({
   selectedModelIds: initialModelId ? [initialModelId] : [],
   selectedSupportIds: [],
   clipboardModels: [],
+  measurePoints: [],
   showOverhangHeatmap: false,
   showBuildVolume: true,
   assemblyPreview: false,

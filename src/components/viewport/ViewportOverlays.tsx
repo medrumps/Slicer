@@ -48,6 +48,7 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
   const xrayMode = useSlicerStore((s) => s.xrayMode);
   const clippingPercent = useSlicerStore((s) => s.clippingPercent);
   const clipboardCount = useSlicerStore((s) => s.clipboardModels.length);
+  const measurePoints = useSlicerStore((s) => s.measurePoints);
   const layerHeightMm = useSlicerStore((s) => s.printSettings.layerHeightMm);
   const zLiftMm = useSlicerStore((s) => s.supportSettings.zLiftMm);
 
@@ -57,6 +58,7 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
   const copySelectedModels = useSlicerStore((s) => s.copySelectedModels);
   const pasteClipboardModels = useSlicerStore((s) => s.pasteClipboardModels);
   const moveSelectedModelsToPlate = useSlicerStore((s) => s.moveSelectedModelsToPlate);
+  const clearMeasurePoints = useSlicerStore((s) => s.clearMeasurePoints);
   const toggleAssemblyPreview = useSlicerStore((s) => s.toggleAssemblyPreview);
   const toggleAssemblyRotateX90 = useSlicerStore((s) => s.toggleAssemblyRotateX90);
   const toggleXrayMode = useSlicerStore((s) => s.toggleXrayMode);
@@ -347,6 +349,40 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
       {!assemblyPreview && activeTool === 'delete-support' && (
         <div className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-full bg-rose-500/20 border border-rose-400/50 text-rose-200 text-xs font-medium backdrop-blur">
           Clique em um suporte para removê-lo
+        </div>
+      )}
+      {!assemblyPreview && (activeTool === 'measure' || measurePoints.length > 0) && (
+        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-[#121622]/95 border border-sky-400/60 text-sky-100 text-xs font-medium backdrop-blur shadow-lg">
+          <Ruler className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+          {measurePoints.length === 2 ? (
+            <span className="font-mono">
+              <strong className="text-amber-300">
+                {Math.hypot(
+                  measurePoints[1][0] - measurePoints[0][0],
+                  measurePoints[1][1] - measurePoints[0][1],
+                  measurePoints[1][2] - measurePoints[0][2]
+                ).toFixed(2)}{' '}
+                mm
+              </strong>{' '}
+              <span className="text-slate-400 text-[11px]">
+                (ΔX {Math.abs(measurePoints[1][0] - measurePoints[0][0]).toFixed(1)} • ΔY{' '}
+                {Math.abs(measurePoints[1][2] - measurePoints[0][2]).toFixed(1)} • ΔZ{' '}
+                {Math.abs(measurePoints[1][1] - measurePoints[0][1]).toFixed(1)})
+              </span>
+            </span>
+          ) : measurePoints.length === 1 ? (
+            <span>Ponto A marcado • Clique no Ponto B da peça</span>
+          ) : (
+            <span>Régua 3D: Clique em 2 pontos da peça para medir (mm)</span>
+          )}
+          {measurePoints.length > 0 && (
+            <button
+              onClick={clearMeasurePoints}
+              className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300 cursor-pointer"
+            >
+              Limpar
+            </button>
+          )}
         </div>
       )}
       {!assemblyPreview && viewMode === 'overview' && (

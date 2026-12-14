@@ -25,6 +25,7 @@ export const Viewport3D: React.FC = () => {
   const selectedSupportIds = useSlicerStore((s) => s.selectedSupportIds);
   const selectedPaintRegions = useSlicerStore((s) => s.selectedPaintRegions);
   const paintVersion = useSlicerStore((s) => s.paintVersion);
+  const measurePoints = useSlicerStore((s) => s.measurePoints);
   const showOverhangHeatmap = useSlicerStore((s) => s.showOverhangHeatmap);
   const showBuildVolume = useSlicerStore((s) => s.showBuildVolume);
   const assemblyPreview = useSlicerStore((s) => s.assemblyPreview);
@@ -368,6 +369,18 @@ export const Viewport3D: React.FC = () => {
         return;
       }
 
+      if (state.activeTool === 'measure') {
+        const clipY = clipYRef.current;
+        const hits = raycaster
+          .intersectObjects(pickablesRef.current.models, false)
+          .filter((h) => clipY === null || h.point.y <= clipY + 0.05);
+        if (hits.length > 0) {
+          const p = hits[0].point;
+          state.addMeasurePoint([p.x, p.y, p.z]);
+        }
+        return;
+      }
+
       if (
         state.activeTool === 'add-hole' ||
         state.activeTool === 'add-support' ||
@@ -565,6 +578,29 @@ export const Viewport3D: React.FC = () => {
 
     pickablesRef.current = { models: allModels, supports: allSupports, floors: allFloors };
 
+    // 3D Distance Ruler visual markers (A / B spheres + glowing cyan line)
+    if (measurePoints.length > 0) {
+      const mGroup = new THREE.Group();
+      const sphereMat = new THREE.MeshBasicMaterial({ color: '#facc15', depthTest: false });
+      for (const pt of measurePoints) {
+        const marker = new THREE.Mesh(new THREE.SphereGeometry(0.9, 12, 10), sphereMat);
+        marker.position.set(pt[0], pt[1], pt[2]);
+        marker.renderOrder = 20;
+        mGroup.add(marker);
+      }
+      if (measurePoints.length === 2) {
+        const lineGeo = new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(...measurePoints[0]),
+          new THREE.Vector3(...measurePoints[1]),
+        ]);
+        const lineMat = new THREE.LineBasicMaterial({ color: '#38bdf8', depthTest: false });
+        const line = new THREE.Line(lineGeo, lineMat);
+        line.renderOrder = 19;
+        mGroup.add(line);
+      }
+      content.add(mGroup);
+    }
+
     if (
       viewMode === 'single' &&
       selectedModelId &&
@@ -589,6 +625,7 @@ export const Viewport3D: React.FC = () => {
     selectedSupportIds,
     selectedPaintRegions,
     paintVersion,
+    measurePoints,
     showOverhangHeatmap,
     showBuildVolume,
     assemblyPreview,
@@ -672,9 +709,11 @@ export const Viewport3D: React.FC = () => {
         ref={containerRef}
         className={`w-full h-full ${
           activeTool === 'add-support' ||
+          activeTool === 'add-micro-support' ||
           activeTool === 'delete-support' ||
           activeTool === 'add-hole' ||
-          activeTool === 'paint-split'
+          activeTool === 'paint-split' ||
+          activeTool === 'measure'
             ? 'cursor-crosshair'
             : ''
         }`}

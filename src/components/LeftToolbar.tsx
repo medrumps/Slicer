@@ -9,6 +9,7 @@ import {
   CircleDot,
   Paintbrush,
   Pin,
+  Ruler,
 } from 'lucide-react';
 import { useSlicerStore } from '../store/useSlicerStore';
 import { ActiveTool } from '../types/slicer';
@@ -152,6 +153,15 @@ export const LeftToolbar: React.FC = () => {
         active={activeTool === 'paint-split'}
         accent="violet"
         onClick={() => setTool(activeTool === 'paint-split' ? 'select' : 'paint-split')}
+      />
+      <ToolBtn
+        icon={<Ruler className="w-4 h-4" />}
+        shortLabel="Régua"
+        tooltip="Medidor de Distância 3D ponto-a-ponto (mm)"
+        shortcut="L"
+        active={activeTool === 'measure'}
+        accent="sky"
+        onClick={() => setTool(activeTool === 'measure' ? 'select' : 'measure')}
       />
     </aside>
   );

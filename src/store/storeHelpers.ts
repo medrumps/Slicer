@@ -7,8 +7,11 @@ import {
   PrinterProfile,
   PrintSettings,
   ResinProfile,
+  SupportBrace,
+  SupportItem,
   SupportSettings,
   SupportStyle,
+  SupportTrunk,
   Vec3,
   ViewMode,
 } from '../types/slicer';
@@ -43,6 +46,94 @@ export const defaultHollow = (): HollowConfig => ({
 export interface HistorySnapshot {
   plates: Plate[];
   activePlateId: string;
+}
+
+export interface ClipboardEntry {
+  model: ModelInstance;
+  supports: SupportItem[];
+  trunks: SupportTrunk[];
+  braces: SupportBrace[];
+}
+
+export function extractSupportsForModel(
+  plate: Plate,
+  modelId: string
+): Omit<ClipboardEntry, 'model'> {
+  const supports = plate.supports.filter((s) => s.modelId === modelId);
+  const supIds = new Set(supports.map((s) => s.id));
+  const trunks = plate.trunks.filter(
+    (t) => t.supportIds.length > 0 && t.supportIds.every((sid) => supIds.has(sid))
+  );
+  const trunkIds = new Set(trunks.map((t) => t.id));
+  const braces = plate.braces.filter(
+    (b) => trunkIds.has(b.trunkAId) && trunkIds.has(b.trunkBId)
+  );
+  return {
+    supports: supports.map((s) => ({
+      ...s,
+      contactPoint: [...s.contactPoint] as Vec3,
+      contactNormal: [...s.contactNormal] as Vec3,
+      tipEndPoint: [...s.tipEndPoint] as Vec3,
+      miniAnchorPoint: s.miniAnchorPoint ? ([...s.miniAnchorPoint] as Vec3) : undefined,
+    })),
+    trunks: trunks.map((t) => ({
+      ...t,
+      topPoint: [...t.topPoint] as Vec3,
+      basePoint: [...t.basePoint] as Vec3,
+      supportIds: [...t.supportIds],
+    })),
+    braces: braces.map((b) => ({
+      ...b,
+      start: [...b.start] as Vec3,
+      end: [...b.end] as Vec3,
+    })),
+  };
+}
+
+export function cloneSupportsWithOffset(
+  bundle: Omit<ClipboardEntry, 'model'>,
+  newModelId: string,
+  dx: number,
+  dy: number,
+  dz: number
+): Omit<ClipboardEntry, 'model'> {
+  const supIdMap = new Map<string, string>();
+  const trunkIdMap = new Map<string, string>();
+
+  for (const s of bundle.supports) supIdMap.set(s.id, uid('sup'));
+  for (const t of bundle.trunks) trunkIdMap.set(t.id, uid('trk'));
+
+  const shift = (p: Vec3): Vec3 => [p[0] + dx, p[1] + dy, p[2] + dz];
+
+  const supports: SupportItem[] = bundle.supports.map((s) => ({
+    ...s,
+    id: supIdMap.get(s.id)!,
+    modelId: newModelId,
+    trunkId: s.trunkId === 'mini' ? 'mini' : trunkIdMap.get(s.trunkId) ?? s.trunkId,
+    contactPoint: shift(s.contactPoint),
+    contactNormal: [...s.contactNormal] as Vec3,
+    tipEndPoint: shift(s.tipEndPoint),
+    miniAnchorPoint: s.miniAnchorPoint ? shift(s.miniAnchorPoint) : undefined,
+  }));
+
+  const trunks: SupportTrunk[] = bundle.trunks.map((t) => ({
+    ...t,
+    id: trunkIdMap.get(t.id)!,
+    topPoint: shift(t.topPoint),
+    basePoint: [t.basePoint[0] + dx, 0, t.basePoint[2] + dz] as Vec3,
+    supportIds: t.supportIds.map((sid) => supIdMap.get(sid) ?? sid),
+  }));
+
+  const braces: SupportBrace[] = bundle.braces.map((b) => ({
+    ...b,
+    id: uid('brc'),
+    trunkAId: trunkIdMap.get(b.trunkAId) ?? b.trunkAId,
+    trunkBId: trunkIdMap.get(b.trunkBId) ?? b.trunkBId,
+    start: shift(b.start),
+    end: shift(b.end),
+  }));
+
+  return { supports, trunks, braces };
 }
 
 export function clonePlatesForHistory(plates: Plate[]): Plate[] {
@@ -256,7 +347,8 @@ export interface SlicerState {
   selectedModelId: string | null;
   selectedModelIds: string[];
   selectedSupportIds: string[];
-  clipboardModels: ModelInstance[];
+  clipboardModels: ClipboardEntry[];
+  measurePoints: Vec3[];
   showOverhangHeatmap: boolean;
   showBuildVolume: boolean;
   assemblyPreview: boolean;
@@ -331,6 +423,9 @@ export interface SlicerState {
   moveSelectedModelsToPlate: (targetPlateId: string | '__new__') => void;
   autoArrangeActivePlate: () => void;
   cutSelectedModel: (cutPercent: number, addPin: boolean, sendTopToNewPlate: boolean) => void;
+  repairSelectedModelMesh: () => void;
+  addMeasurePoint: (pt: Vec3) => void;
+  clearMeasurePoints: () => void;
 
   // Hollow & Paint-to-Split Actions
   toggleXrayMode: () => void;

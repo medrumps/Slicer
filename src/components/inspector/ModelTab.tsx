@@ -51,6 +51,7 @@ export const ModelTab: React.FC<ModelTabProps> = ({ selectedModel, totalModelCou
   const deleteSelectedModel = useSlicerStore((s) => s.deleteSelectedModel);
   const moveModelToPlate = useSlicerStore((s) => s.moveModelToPlate);
   const cutSelectedModel = useSlicerStore((s) => s.cutSelectedModel);
+  const repairSelectedModelMesh = useSlicerStore((s) => s.repairSelectedModelMesh);
 
   const selectedBounds = useMemo(
     () => (selectedModel ? computeModelWorldBounds(selectedModel) : null),
@@ -520,7 +521,15 @@ export const ModelTab: React.FC<ModelTabProps> = ({ selectedModel, totalModelCou
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-2 pt-2">
+          <button
+            onClick={repairSelectedModelMesh}
+            title="Detecta e corrige normais invertidas, triângulos degenerados e furos abertos na malha"
+            className="w-full py-2 px-3 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+          >
+            <ShieldCheck className="w-3.5 h-3.5" /> Analisar & Reparar Malha (STL)
+          </button>
+
+          <div className="grid grid-cols-2 gap-2 pt-1">
             <button
               onClick={duplicateSelectedModel}
               className="py-1.5 px-2 rounded-md bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 flex items-center justify-center gap-1.5 cursor-pointer"

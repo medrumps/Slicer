@@ -82,12 +82,15 @@ function findFreeSpotOnPlate(
 import {
   clampPositionAbovePlate,
   computeCenterYForBottom,
+  computeMeshVolumeMm3,
   createDemoGeometry,
+  getGeometry,
   parseModelFile,
   registerGeometry,
 } from '../../engine/geometryUtils';
 import { findOptimalOrientation } from '../../engine/orientEngine';
 import { cutModelWithKey } from '../../engine/cutEngine';
+import { analyzeAndRepairMesh } from '../../engine/meshRepairEngine';
 import {
   computeCompactNesting,
   computeModelWorldBounds,
@@ -97,9 +100,12 @@ import { computeAssemblyStats } from '../../engine/assemblyEngine';
 import { generateSmartSupportsForPlate, computeSupportStats } from '../../engine/supportEngine';
 import { parseChituboxFile } from '../../engine/chituboxParser';
 import {
+  ClipboardEntry,
   clonePlatesForHistory,
+  cloneSupportsWithOffset,
   defaultHollow,
   emptyStats,
+  extractSupportsForModel,
   HistorySnapshot,
   MODEL_COLORS,
   removeSupportsForModel,
@@ -134,6 +140,9 @@ export const createModelSlice: StateCreator<
     | 'moveSelectedModelsToPlate'
     | 'autoArrangeActivePlate'
     | 'cutSelectedModel'
+    | 'repairSelectedModelMesh'
+    | 'addMeasurePoint'
+    | 'clearMeasurePoints'
   >
 > = (set, get) => ({
   setSelectionMode: (mode) =>
@@ -892,9 +901,10 @@ export const createModelSlice: StateCreator<
         activePlateId: s.activePlateId,
       };
       const placedPos = findFreeSpotOnPlate(src, plate.models, s.printer);
+      const newId = uid('mdl');
       const copy: ModelInstance = {
         ...src,
-        id: uid('mdl'),
+        id: newId,
         name: `${src.name.replace(/\s*\(\d+\)$/, '')} (${plate.models.length + 1})`,
         position: placedPos,
         rotation: [...src.rotation] as Vec3,
@@ -902,15 +912,35 @@ export const createModelSlice: StateCreator<
         hollow: { ...src.hollow },
         drainHoles: src.drainHoles.map((h) => ({ ...h })),
       };
+      const dx = placedPos[0] - src.position[0];
+      const dz = placedPos[2] - src.position[2];
+      const bundle = extractSupportsForModel(plate, src.id);
+      const clonedSup = cloneSupportsWithOffset(bundle, newId, dx, 0, dz);
+      const nextSupports = [...plate.supports, ...clonedSup.supports];
+      const nextTrunks = [...plate.trunks, ...clonedSup.trunks];
+      const nextBraces = [...plate.braces, ...clonedSup.braces];
+
       return {
         plates: s.plates.map((p) =>
-          p.id === s.activePlateId ? { ...p, models: [...p.models, copy] } : p
+          p.id === s.activePlateId
+            ? {
+                ...p,
+                models: [...p.models, copy],
+                supports: nextSupports,
+                trunks: nextTrunks,
+                braces: nextBraces,
+                supportStats: computeSupportStats(nextSupports, nextTrunks, nextBraces, s.supportSettings),
+              }
+            : p
         ),
         selectedModelId: copy.id,
         selectedModelIds: [copy.id],
         historyPast: [...s.historyPast.slice(-24), snap],
         historyFuture: [],
-        statusMessage: `Peça duplicada: ${copy.name}`,
+        statusMessage:
+          clonedSup.supports.length > 0
+            ? `Peça duplicada com ${clonedSup.supports.length} suportes clonados: ${copy.name}`
+            : `Peça duplicada: ${copy.name}`,
       };
     }),
 
@@ -926,28 +956,35 @@ export const createModelSlice: StateCreator<
       if (targetIds.size === 0) {
         return { statusMessage: 'Selecione uma ou mais peças antes de copiar (Ctrl+C)' };
       }
-      const copied: ModelInstance[] = [];
+      const copied: ClipboardEntry[] = [];
+      let totalSups = 0;
       for (const p of s.plates) {
         for (const m of p.models) {
           if (targetIds.has(m.id)) {
+            const bundle = extractSupportsForModel(p, m.id);
+            totalSups += bundle.supports.length;
             copied.push({
-              ...m,
-              position: [...m.position] as Vec3,
-              rotation: [...m.rotation] as Vec3,
-              scale: [...m.scale] as Vec3,
-              hollow: { ...m.hollow },
-              drainHoles: m.drainHoles.map((h) => ({ ...h })),
+              model: {
+                ...m,
+                position: [...m.position] as Vec3,
+                rotation: [...m.rotation] as Vec3,
+                scale: [...m.scale] as Vec3,
+                hollow: { ...m.hollow },
+                drainHoles: m.drainHoles.map((h) => ({ ...h })),
+              },
+              ...bundle,
             });
           }
         }
       }
       if (copied.length === 0) return s;
+      const supNote = totalSups > 0 ? ` (+ ${totalSups} suportes)` : '';
       return {
         clipboardModels: copied,
         statusMessage:
           copied.length === 1
-            ? `Copiado: "${copied[0].name}" — aperte Ctrl+V para colar nesta ou em outra placa`
-            : `${copied.length} peças copiadas — aperte Ctrl+V para colar em qualquer placa`,
+            ? `Copiado: "${copied[0].model.name}"${supNote} — aperte Ctrl+V para colar nesta ou em outra placa`
+            : `${copied.length} peças copiadas${supNote} — aperte Ctrl+V para colar em qualquer placa`,
       };
     }),
 
@@ -965,17 +1002,21 @@ export const createModelSlice: StateCreator<
       };
 
       const workingModels = [...targetPlate.models];
+      const workingSupports = [...targetPlate.supports];
+      const workingTrunks = [...targetPlate.trunks];
+      const workingBraces = [...targetPlate.braces];
       const pastedIds: string[] = [];
+      let clonedSupCount = 0;
 
-      for (const src of s.clipboardModels) {
+      for (const entry of s.clipboardModels) {
+        const src = entry.model;
         const freePos = findFreeSpotOnPlate(src, workingModels, s.printer);
         const baseName = src.name.replace(/\s*\(\d+\)$/, '');
-        const existingSame = workingModels.filter((m) =>
-          m.name.startsWith(baseName)
-        ).length;
+        const existingSame = workingModels.filter((m) => m.name.startsWith(baseName)).length;
+        const newId = uid('mdl');
         const pasted: ModelInstance = {
           ...src,
-          id: uid('mdl'),
+          id: newId,
           name: existingSame > 0 ? `${baseName} (${existingSame + 1})` : baseName,
           position: freePos,
           rotation: [...src.rotation] as Vec3,
@@ -984,12 +1025,36 @@ export const createModelSlice: StateCreator<
           drainHoles: src.drainHoles.map((h) => ({ ...h })),
         };
         workingModels.push(pasted);
-        pastedIds.push(pasted.id);
+        pastedIds.push(newId);
+
+        if (entry.supports.length > 0) {
+          const dx = freePos[0] - src.position[0];
+          const dz = freePos[2] - src.position[2];
+          const cloned = cloneSupportsWithOffset(entry, newId, dx, 0, dz);
+          workingSupports.push(...cloned.supports);
+          workingTrunks.push(...cloned.trunks);
+          workingBraces.push(...cloned.braces);
+          clonedSupCount += cloned.supports.length;
+        }
       }
 
       return {
         plates: s.plates.map((p) =>
-          p.id === s.activePlateId ? { ...p, models: workingModels } : p
+          p.id === s.activePlateId
+            ? {
+                ...p,
+                models: workingModels,
+                supports: workingSupports,
+                trunks: workingTrunks,
+                braces: workingBraces,
+                supportStats: computeSupportStats(
+                  workingSupports,
+                  workingTrunks,
+                  workingBraces,
+                  s.supportSettings
+                ),
+              }
+            : p
         ),
         selectedModelId: pastedIds[pastedIds.length - 1] ?? s.selectedModelId,
         selectedModelIds: pastedIds,
@@ -997,8 +1062,8 @@ export const createModelSlice: StateCreator<
         historyFuture: [],
         statusMessage:
           pastedIds.length === 1
-            ? `Peça colada em ${targetPlate.name} (${workingModels.length} peças na placa)`
-            : `${pastedIds.length} peças coladas em ${targetPlate.name}`,
+            ? `Peça colada em ${targetPlate.name}${clonedSupCount > 0 ? ` com ${clonedSupCount} suportes` : ''} (${workingModels.length} peças na placa)`
+            : `${pastedIds.length} peças coladas em ${targetPlate.name}${clonedSupCount > 0 ? ` (+${clonedSupCount} suportes)` : ''}`,
       };
     }),
 
@@ -1104,14 +1169,15 @@ export const createModelSlice: StateCreator<
         destName = existing.name;
       }
 
-      const movingModels: ModelInstance[] = [];
+      const movingEntries: ClipboardEntry[] = [];
       const strippedPlates = nextPlates.map((p) => {
         if (p.id === destId) return p;
         let updated: Plate = p;
         const remaining: ModelInstance[] = [];
         for (const m of p.models) {
           if (targetIds.has(m.id)) {
-            movingModels.push(m);
+            const bundle = extractSupportsForModel(p, m.id);
+            movingEntries.push({ model: m, ...bundle });
             updated = {
               ...updated,
               ...removeSupportsForModel(updated, m.id, s.supportSettings),
@@ -1123,30 +1189,54 @@ export const createModelSlice: StateCreator<
         return remaining.length !== p.models.length ? { ...updated, models: remaining } : p;
       });
 
-      if (movingModels.length === 0) return s;
+      if (movingEntries.length === 0) return s;
 
       const finalPlates = strippedPlates.map((p) => {
         if (p.id !== destId) return p;
         const working = [...p.models];
-        for (const m of movingModels) {
+        const workingSupports = [...p.supports];
+        const workingTrunks = [...p.trunks];
+        const workingBraces = [...p.braces];
+        for (const entry of movingEntries) {
+          const m = entry.model;
           const freePos = findFreeSpotOnPlate(m, working, s.printer);
           working.push({ ...m, position: freePos });
+          if (entry.supports.length > 0) {
+            const dx = freePos[0] - m.position[0];
+            const dz = freePos[2] - m.position[2];
+            const movedSup = cloneSupportsWithOffset(entry, m.id, dx, 0, dz);
+            workingSupports.push(...movedSup.supports);
+            workingTrunks.push(...movedSup.trunks);
+            workingBraces.push(...movedSup.braces);
+          }
         }
-        return { ...p, models: working };
+        return {
+          ...p,
+          models: working,
+          supports: workingSupports,
+          trunks: workingTrunks,
+          braces: workingBraces,
+          supportStats: computeSupportStats(
+            workingSupports,
+            workingTrunks,
+            workingBraces,
+            s.supportSettings
+          ),
+        };
       });
 
       return {
         plates: finalPlates,
         activePlateId: destId,
-        selectedModelId: movingModels[movingModels.length - 1]?.id ?? null,
-        selectedModelIds: movingModels.map((m) => m.id),
+        selectedModelId: movingEntries[movingEntries.length - 1]?.model.id ?? null,
+        selectedModelIds: movingEntries.map((e) => e.model.id),
         selectedSupportIds: [],
         historyPast: [...s.historyPast.slice(-24), snap],
         historyFuture: [],
         statusMessage:
-          movingModels.length === 1
-            ? `"${movingModels[0].name}" movido para ${destName}`
-            : `${movingModels.length} peças movidas para ${destName}`,
+          movingEntries.length === 1
+            ? `"${movingEntries[0].model.name}" movido para ${destName}`
+            : `${movingEntries.length} peças movidas para ${destName}`,
       };
     }),
 
@@ -1293,4 +1383,72 @@ export const createModelSlice: StateCreator<
         statusMessage: `Peça dividida em ${cutPercent}%${addPin ? ' com pino de encaixe' : ''} na placa atual`,
       };
     }),
+
+  repairSelectedModelMesh: () =>
+    set((s) => {
+      const plate = s.plates.find((p) => p.id === s.activePlateId);
+      const model = plate?.models.find((m) => m.id === s.selectedModelId);
+      if (!plate || !model) {
+        return { statusMessage: 'Selecione uma peça para analisar e reparar a malha' };
+      }
+      const geo = getGeometry(model.geometryId);
+      if (!geo) return s;
+
+      const report = analyzeAndRepairMesh(geo);
+      if (report.wasClean) {
+        report.repairedGeometry.dispose();
+        return { statusMessage: `${model.name}: ${report.summary}` };
+      }
+
+      const snap: HistorySnapshot = {
+        plates: clonePlatesForHistory(s.plates),
+        activePlateId: s.activePlateId,
+      };
+      const newGeoId = uid('geo_rep');
+      registerGeometry(newGeoId, report.repairedGeometry);
+      const newVol = computeMeshVolumeMm3(report.repairedGeometry);
+
+      return {
+        plates: s.plates.map((p) =>
+          p.id === s.activePlateId
+            ? {
+                ...p,
+                models: p.models.map((m) =>
+                  m.id === model.id
+                    ? {
+                        ...m,
+                        geometryId: newGeoId,
+                        originalGeometryId: m.hollow.enabled ? m.originalGeometryId : newGeoId,
+                        baseVolumeMm3: newVol,
+                        originalVolumeMm3: m.hollow.enabled ? m.originalVolumeMm3 : newVol,
+                      }
+                    : m
+                ),
+              }
+            : p
+        ),
+        historyPast: [...s.historyPast.slice(-24), snap],
+        historyFuture: [],
+        statusMessage: `${model.name}: ${report.summary}`,
+      };
+    }),
+
+  addMeasurePoint: (pt) =>
+    set((s) => {
+      const next = s.measurePoints.length >= 2 ? [pt] : [...s.measurePoints, pt];
+      if (next.length === 2) {
+        const [a, b] = next;
+        const dist = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+        return {
+          measurePoints: next,
+          statusMessage: `Régua 3D: ${dist.toFixed(2)} mm (ΔX ${Math.abs(b[0] - a[0]).toFixed(1)} • ΔY ${Math.abs(b[2] - a[2]).toFixed(1)} • ΔZ ${Math.abs(b[1] - a[1]).toFixed(1)} mm)`,
+        };
+      }
+      return {
+        measurePoints: next,
+        statusMessage: 'Régua 3D: Ponto A marcado — clique no Ponto B para medir a distância',
+      };
+    }),
+
+  clearMeasurePoints: () => set({ measurePoints: [] }),
 });

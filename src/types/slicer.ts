@@ -319,6 +319,7 @@ export type ActiveTool =
   | 'add-micro-support'
   | 'delete-support'
   | 'add-hole'
-  | 'paint-split';
+  | 'paint-split'
+  | 'measure';
 
 export type ViewMode = 'single' | 'overview';
