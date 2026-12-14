@@ -520,34 +520,51 @@ export const createModelSlice: StateCreator<
 
   dropSelectedModelToBed: (liftMm = 0) =>
     set((s) => {
-      if (!s.selectedModelId) return s;
+      const targetIds = new Set(
+        s.selectedModelIds.length > 0
+          ? s.selectedModelIds
+          : s.selectedModelId
+          ? [s.selectedModelId]
+          : []
+      );
+      if (targetIds.size === 0) return s;
+
       const safeLift = Math.max(0, liftMm);
+      const snap: HistorySnapshot = {
+        plates: clonePlatesForHistory(s.plates),
+        activePlateId: s.activePlateId,
+      };
+      let lastBottomMm = 0;
+
+      const nextPlates = s.plates.map((p) => {
+        if (p.id !== s.activePlateId) return p;
+        let updatedPlate: Plate = p;
+        const nextModels = p.models.map((m) => {
+          if (!targetIds.has(m.id)) return m;
+          const baseZeroY = computeCenterYForBottom(m.geometryId, m.rotation, m.scale, 0);
+          // liftMm === 0 ("Na Mesa"): snap bottom to Z = 0.
+          // liftMm > 0 ("+5mm"): INCREMENTALLY raise +liftMm on every click (0 -> 5 -> 10 -> 15...)!
+          const nextY = safeLift > 0 ? Math.max(baseZeroY, m.position[1]) + safeLift : baseZeroY;
+          const dy = nextY - m.position[1];
+          lastBottomMm = Math.max(0, nextY - baseZeroY);
+          if (Math.abs(dy) > 1e-4) {
+            updatedPlate = {
+              ...updatedPlate,
+              ...translateSupportsForModel(updatedPlate, m.id, 0, dy, 0, s.supportSettings),
+            };
+          }
+          return { ...m, position: [m.position[0], nextY, m.position[2]] as Vec3 };
+        });
+        return { ...updatedPlate, models: nextModels };
+      });
+
       return {
-        plates: s.plates.map((p) => {
-          if (p.id !== s.activePlateId) return p;
-          const prevModel = p.models.find((m) => m.id === s.selectedModelId);
-          if (!prevModel) return p;
-          const exactY = computeCenterYForBottom(
-            prevModel.geometryId,
-            prevModel.rotation,
-            prevModel.scale,
-            safeLift
-          );
-          const dy = exactY - prevModel.position[1];
-          const models = p.models.map((m) =>
-            m.id === s.selectedModelId
-              ? { ...m, position: [m.position[0], exactY, m.position[2]] as Vec3 }
-              : m
-          );
-          return {
-            ...p,
-            models,
-            ...translateSupportsForModel(p, prevModel.id, 0, dy, 0, s.supportSettings),
-          };
-        }),
+        plates: nextPlates,
+        historyPast: [...s.historyPast.slice(-24), snap],
+        historyFuture: [],
         statusMessage:
           safeLift > 0
-            ? `Modelo (e suportes) elevados +${safeLift} mm acima da placa`
+            ? `Elevado +${safeLift} mm (base agora a ${lastBottomMm.toFixed(1)} mm acima da placa)`
             : 'Modelo apoiado exatamente sobre a placa (Z = 0)',
       };
     }),

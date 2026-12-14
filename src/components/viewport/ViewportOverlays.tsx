@@ -312,7 +312,7 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
             </button>
             <button
               onClick={() => dropSelectedModelToBed(zLiftMm)}
-              title={`Elevar peça +${zLiftMm}mm para suportes`}
+              title={`Subir peça +${zLiftMm}mm a cada clique (acumulativo — evita fundir com o raft)`}
               className="whitespace-nowrap flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-medium text-slate-200 hover:bg-slate-800 transition cursor-pointer"
             >
               <ArrowUpFromLine className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
