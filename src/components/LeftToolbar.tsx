@@ -10,6 +10,7 @@ import {
   Paintbrush,
   Pin,
   Ruler,
+  ArrowDownToLine,
 } from 'lucide-react';
 import { useSlicerStore } from '../store/useSlicerStore';
 import { ActiveTool } from '../types/slicer';
@@ -100,6 +101,15 @@ export const LeftToolbar: React.FC = () => {
         shortcut="R"
         active={activeTool === 'scale'}
         onClick={() => setTool('scale')}
+      />
+      <ToolBtn
+        icon={<ArrowDownToLine className="w-4 h-4" />}
+        shortLabel="Apoiar"
+        tooltip="Colocar Face na Mesa (Clique na face plana para apoiar no chão)"
+        shortcut="F"
+        active={activeTool === 'lay-flat'}
+        accent="amber"
+        onClick={() => setTool(activeTool === 'lay-flat' ? 'select' : 'lay-flat')}
       />
 
       <div className="w-10 h-px bg-slate-800 my-1.5" />

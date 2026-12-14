@@ -10,6 +10,8 @@ import {
   Ruler,
   Layers,
   Paintbrush,
+  FlipHorizontal2,
+  LayoutGrid,
 } from 'lucide-react';
 import { useSlicerStore } from '../../store/useSlicerStore';
 import { computeModelWorldBounds } from '../../engine/nestingEngine';
@@ -43,6 +45,8 @@ export const ModelTab: React.FC<ModelTabProps> = ({ selectedModel, totalModelCou
   const selectAllModelsAllPlates = useSlicerStore((s) => s.selectAllModelsAllPlates);
   const scaleSelectedModelsByFactor = useSlicerStore((s) => s.scaleSelectedModelsByFactor);
   const setSelectedModelsUniformScale = useSlicerStore((s) => s.setSelectedModelsUniformScale);
+  const mirrorSelectedModel = useSlicerStore((s) => s.mirrorSelectedModel);
+  const fillActivePlateWithSelected = useSlicerStore((s) => s.fillActivePlateWithSelected);
   const scaleAssemblyToHeight = useSlicerStore((s) => s.scaleAssemblyToHeight);
   const toggleAssemblyPreview = useSlicerStore((s) => s.toggleAssemblyPreview);
   const autoOrientSelectedModel = useSlicerStore((s) => s.autoOrientSelectedModel);
@@ -292,6 +296,36 @@ export const ModelTab: React.FC<ModelTabProps> = ({ selectedModel, totalModelCou
               title="Inclina 45° para trás para manter rosto/frente para cima e suportes nas costas"
             >
               Rosto p/ Cima (-45°)
+            </button>
+          </div>
+
+          {/* Mirror X / Y / Z + Fill Plate */}
+          <div className="p-2 rounded-lg bg-slate-900/70 border border-slate-800 space-y-1.5">
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+                <FlipHorizontal2 className="w-3 h-3 text-sky-400" /> Espelhar
+              </span>
+              <div className="grid grid-cols-3 gap-1">
+                {(['x', 'z', 'y'] as const).map((ax) => (
+                  <button
+                    key={ax}
+                    type="button"
+                    onClick={() => mirrorSelectedModel(ax)}
+                    title={`Espelhar malha no eixo ${ax === 'x' ? 'X (Esquerda/Direita)' : ax === 'z' ? 'Y (Frente/Trás)' : 'Z (Cima/Baixo)'}`}
+                    className="px-2 py-0.5 rounded bg-slate-800 hover:bg-sky-500/25 border border-slate-700 hover:border-sky-400/50 text-[10px] font-bold text-slate-200 cursor-pointer transition"
+                  >
+                    {ax === 'x' ? 'X' : ax === 'z' ? 'Y' : 'Z'}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={fillActivePlateWithSelected}
+              title="Preenche automaticamente toda a placa ativa com cópias desta peça (clonando suportes!)"
+              className="w-full py-1.5 px-2 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 font-semibold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition"
+            >
+              <LayoutGrid className="w-3.5 h-3.5" /> Encher Placa com esta Peça (1 Clique)
             </button>
           </div>
 

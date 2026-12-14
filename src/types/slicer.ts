@@ -320,6 +320,7 @@ export type ActiveTool =
   | 'delete-support'
   | 'add-hole'
   | 'paint-split'
-  | 'measure';
+  | 'measure'
+  | 'lay-flat';
 
 export type ViewMode = 'single' | 'overview';

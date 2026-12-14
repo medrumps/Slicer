@@ -57,6 +57,7 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
   const autoArrangeActivePlate = useSlicerStore((s) => s.autoArrangeActivePlate);
   const copySelectedModels = useSlicerStore((s) => s.copySelectedModels);
   const pasteClipboardModels = useSlicerStore((s) => s.pasteClipboardModels);
+  const fillActivePlateWithSelected = useSlicerStore((s) => s.fillActivePlateWithSelected);
   const moveSelectedModelsToPlate = useSlicerStore((s) => s.moveSelectedModelsToPlate);
   const clearMeasurePoints = useSlicerStore((s) => s.clearMeasurePoints);
   const toggleAssemblyPreview = useSlicerStore((s) => s.toggleAssemblyPreview);
@@ -276,6 +277,17 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
                 </button>
               )}
 
+              {selectedModel && (
+                <button
+                  onClick={fillActivePlateWithSelected}
+                  title="Preencher toda a placa atual com cópias desta peça (já clonando suportes!)"
+                  className="flex items-center gap-1 px-2 py-0.5 rounded bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-[11px] font-semibold text-sky-200 transition cursor-pointer"
+                >
+                  <LayoutGrid className="w-3 h-3" />
+                  <span className="hidden lg:inline">Encher Placa</span>
+                </button>
+              )}
+
               {(selectedModel || selectedModelIds.length > 0) && (
                 <div className="flex items-center gap-1 pl-1 border-l border-slate-700/70">
                   <ArrowRightLeft className="w-3 h-3 text-amber-400 shrink-0" />
@@ -326,6 +338,11 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
       )}
 
       {/* Center Mode Banner */}
+      {!assemblyPreview && activeTool === 'lay-flat' && (
+        <div className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-full bg-amber-500/25 border border-amber-400/60 text-amber-100 text-xs font-medium backdrop-blur">
+          Clique na face plana da peça que você deseja apoiar reta na mesa (Y = 0)
+        </div>
+      )}
       {!assemblyPreview && activeTool === 'paint-split' && (
         <div className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-full bg-fuchsia-500/25 border border-fuchsia-400/60 text-fuchsia-100 text-xs font-medium backdrop-blur">
           Arraste sobre a peça para pintar • Shift+Clique em regiões para selecionar e unificar

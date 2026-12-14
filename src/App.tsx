@@ -1,14 +1,27 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { TopBar } from './components/TopBar';
 import { LeftToolbar } from './components/LeftToolbar';
 import { Viewport3D } from './components/Viewport3D';
 import { RightPanel } from './components/RightPanel';
-import { SlicePreviewModal } from './components/SlicePreviewModal';
-import {
-  OnboardingTutorialModal,
-  TUTORIAL_STORAGE_KEY,
-} from './components/OnboardingTutorialModal';
 import { useSlicerStore } from './store/useSlicerStore';
+import {
+  AutoSaveSnapshot,
+  clearAutoSaveSnapshot,
+  hydrateAutoSaveGeometries,
+  loadAutoSaveSnapshot,
+  saveAutoSaveSnapshot,
+} from './engine/autoSaveDB';
+
+const SlicePreviewModal = lazy(() =>
+  import('./components/SlicePreviewModal').then((m) => ({ default: m.SlicePreviewModal }))
+);
+const OnboardingTutorialModal = lazy(() =>
+  import('./components/OnboardingTutorialModal').then((m) => ({
+    default: m.OnboardingTutorialModal,
+  }))
+);
+
+const TUTORIAL_STORAGE_KEY = 'resinflow_tutorial_seen_v1';
 
 export const App: React.FC = () => {
   const [sliceOpen, setSliceOpen] = useState(false);
@@ -24,6 +37,70 @@ export const App: React.FC = () => {
   const loadingTitle = useSlicerStore((s) => s.loadingTitle);
   const loadingProgress = useSlicerStore((s) => s.loadingProgress);
   const activePlate = useSlicerStore((s) => s.plates.find((p) => p.id === s.activePlateId));
+  const plates = useSlicerStore((s) => s.plates);
+  const [recoverySnap, setRecoverySnap] = useState<AutoSaveSnapshot | null>(null);
+  const didMountPlatesRef = useRef(false);
+
+  // Check IndexedDB on startup for an unsaved session recovery
+  useEffect(() => {
+    let cancelled = false;
+    loadAutoSaveSnapshot().then((snap) => {
+      if (cancelled || !snap || snap.modelCount === 0) return;
+      setRecoverySnap(snap);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Debounced background auto-save to IndexedDB whenever plates/models/supports change after boot
+  useEffect(() => {
+    if (!didMountPlatesRef.current) {
+      didMountPlatesRef.current = true;
+      return;
+    }
+    const modelCount = plates.reduce((sum, p) => sum + p.models.length, 0);
+    if (modelCount === 0) return;
+    const timer = window.setTimeout(() => {
+      const s = useSlicerStore.getState();
+      void saveAutoSaveSnapshot({
+        printer: s.printer,
+        printSettings: s.printSettings,
+        supportSettings: s.supportSettings,
+        activePlateId: s.activePlateId,
+        plates: s.plates,
+      }).catch(() => {
+        // ignore quota/private-mode errors
+      });
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [plates]);
+
+  const handleRestoreAutoSave = () => {
+    if (!recoverySnap) return;
+    hydrateAutoSaveGeometries(recoverySnap);
+    useSlicerStore.setState({
+      printer: recoverySnap.printer,
+      printSettings: recoverySnap.printSettings,
+      supportSettings: recoverySnap.supportSettings,
+      activePlateId: recoverySnap.activePlateId,
+      plates: recoverySnap.plates,
+      selectedModelId: recoverySnap.plates[0]?.models[0]?.id ?? null,
+      selectedModelIds: recoverySnap.plates[0]?.models[0]
+        ? [recoverySnap.plates[0].models[0].id]
+        : [],
+      selectedSupportIds: [],
+      statusMessage: `Projeto recuperado automaticamente (${recoverySnap.modelCount} ${
+        recoverySnap.modelCount === 1 ? 'peça' : 'peças'
+      }, ${recoverySnap.plateCount} ${recoverySnap.plateCount === 1 ? 'placa' : 'placas'}).`,
+    });
+    setRecoverySnap(null);
+  };
+
+  const handleDiscardAutoSave = () => {
+    setRecoverySnap(null);
+    void clearAutoSaveSnapshot();
+  };
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -102,6 +179,8 @@ export const App: React.FC = () => {
         state.setActiveTool(state.activeTool === 'paint-split' ? 'select' : 'paint-split');
       else if (k === 'l')
         state.setActiveTool(state.activeTool === 'measure' ? 'select' : 'measure');
+      else if (k === 'f')
+        state.setActiveTool(state.activeTool === 'lay-flat' ? 'select' : 'lay-flat');
       else if (e.key === 'Delete' || e.key === 'Backspace') {
         if (state.selectedSupportIds.length > 0) {
           state.selectedSupportIds.forEach((id) => state.deleteSupportById(id));
@@ -120,13 +199,46 @@ export const App: React.FC = () => {
         onOpenSlice={() => setSliceOpen(true)}
         onOpenTutorial={() => setTutorialOpen(true)}
       />
+      {recoverySnap && (
+        <div className="bg-amber-500/15 border-b border-amber-500/40 px-4 py-1.5 flex items-center justify-between gap-3 text-xs">
+          <div className="text-amber-100 flex items-center gap-2 truncate">
+            <span className="inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
+            <span>
+              <strong>Auto-Save encontrado:</strong> {recoverySnap.modelCount}{' '}
+              {recoverySnap.modelCount === 1 ? 'peça' : 'peças'} em {recoverySnap.plateCount}{' '}
+              {recoverySnap.plateCount === 1 ? 'placa' : 'placas'} (salvo em{' '}
+              {new Date(recoverySnap.savedAt).toLocaleString('pt-BR')}).
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleRestoreAutoSave}
+              className="px-2.5 py-1 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[11px] cursor-pointer transition"
+            >
+              Recuperar Projeto
+            </button>
+            <button
+              type="button"
+              onClick={handleDiscardAutoSave}
+              className="px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] cursor-pointer transition"
+            >
+              Descartar
+            </button>
+          </div>
+        </div>
+      )}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         <LeftToolbar />
         <Viewport3D />
         <RightPanel />
       </div>
-      <SlicePreviewModal open={sliceOpen} onClose={() => setSliceOpen(false)} />
-      <OnboardingTutorialModal open={tutorialOpen} onClose={() => setTutorialOpen(false)} />
+      <Suspense fallback={null}>
+        {sliceOpen && <SlicePreviewModal open={sliceOpen} onClose={() => setSliceOpen(false)} />}
+        {tutorialOpen && (
+          <OnboardingTutorialModal open={tutorialOpen} onClose={() => setTutorialOpen(false)} />
+        )}
+      </Suspense>
       {loadingBanner && (
         <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center">
           <div className="px-6 py-5 rounded-2xl bg-[#141824] border border-violet-500/40 shadow-2xl max-w-md w-full text-center space-y-3">

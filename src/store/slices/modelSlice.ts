@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { StateCreator } from 'zustand';
 import { ModelInstance, Plate, PrinterProfile, Vec3 } from '../../types/slicer';
 
@@ -141,6 +142,9 @@ export const createModelSlice: StateCreator<
     | 'autoArrangeActivePlate'
     | 'cutSelectedModel'
     | 'repairSelectedModelMesh'
+    | 'layModelFlatOnFace'
+    | 'mirrorSelectedModel'
+    | 'fillActivePlateWithSelected'
     | 'addMeasurePoint'
     | 'clearMeasurePoints'
   >
@@ -1430,6 +1434,256 @@ export const createModelSlice: StateCreator<
         historyPast: [...s.historyPast.slice(-24), snap],
         historyFuture: [],
         statusMessage: `${model.name}: ${report.summary}`,
+      };
+    }),
+
+  layModelFlatOnFace: (modelId, worldNormal) =>
+    set((s) => {
+      const plate = s.plates.find((p) => p.id === s.activePlateId);
+      const model = plate?.models.find((m) => m.id === modelId);
+      if (!plate || !model) return s;
+
+      const n = new THREE.Vector3(worldNormal[0], worldNormal[1], worldNormal[2]).normalize();
+      if (n.lengthSq() < 1e-6) return s;
+
+      const target = new THREE.Vector3(0, -1, 0);
+      const qDelta = new THREE.Quaternion();
+      const dot = n.dot(target);
+      if (dot < -0.9999) {
+        qDelta.setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI);
+      } else if (dot < 0.9999) {
+        qDelta.setFromUnitVectors(n, target);
+      }
+
+      const qCur = new THREE.Quaternion().setFromEuler(new THREE.Euler(...model.rotation));
+      const qNext = qDelta.multiply(qCur);
+      const eNext = new THREE.Euler().setFromQuaternion(qNext, 'XYZ');
+      const nextRot: Vec3 = [eNext.x, eNext.y, eNext.z];
+      const nextY = computeCenterYForBottom(model.geometryId, nextRot, model.scale, 0);
+      const nextPos: Vec3 = [model.position[0], nextY, model.position[2]];
+
+      const snap: HistorySnapshot = {
+        plates: clonePlatesForHistory(s.plates),
+        activePlateId: s.activePlateId,
+      };
+
+      const cleanedPlate = plate.supports.some((sup) => sup.modelId === model.id)
+        ? { ...plate, ...removeSupportsForModel(plate, model.id, s.supportSettings) }
+        : plate;
+
+      return {
+        plates: s.plates.map((p) =>
+          p.id === s.activePlateId
+            ? {
+                ...cleanedPlate,
+                models: cleanedPlate.models.map((m) =>
+                  m.id === model.id ? { ...m, rotation: nextRot, position: nextPos } : m
+                ),
+              }
+            : p
+        ),
+        activeTool: 'select',
+        selectedModelId: model.id,
+        selectedModelIds: [model.id],
+        selectedSupportIds: [],
+        historyPast: [...s.historyPast.slice(-24), snap],
+        historyFuture: [],
+        statusMessage: `${model.name}: face apoiada perfeitamente plana na mesa (Y = 0)`,
+      };
+    }),
+
+  mirrorSelectedModel: (axis) =>
+    set((s) => {
+      const plate = s.plates.find((p) => p.id === s.activePlateId);
+      const model = plate?.models.find((m) => m.id === s.selectedModelId);
+      if (!plate || !model) {
+        return { statusMessage: 'Selecione uma peça para espelhar' };
+      }
+
+      const mirrorGeo = (geoId: string): string => {
+        const src = getGeometry(geoId);
+        if (!src) return geoId;
+        const g = src.index ? src.toNonIndexed() : src.clone();
+        const pos = g.getAttribute('position');
+        const arr = pos.array as Float32Array;
+        const axisIdx = axis === 'x' ? 0 : axis === 'y' ? 1 : 2;
+        for (let i = 0; i < arr.length; i += 3) {
+          arr[i + axisIdx] = -arr[i + axisIdx];
+        }
+        // Flip triangle winding (swap v1 and v2) so normals stay outward & manifold for GPU slicing
+        for (let i = 0; i < arr.length; i += 9) {
+          for (let k = 0; k < 3; k++) {
+            const tmp = arr[i + 3 + k];
+            arr[i + 3 + k] = arr[i + 6 + k];
+            arr[i + 6 + k] = tmp;
+          }
+        }
+        pos.needsUpdate = true;
+        g.computeVertexNormals();
+        g.computeBoundingBox();
+        g.computeBoundingSphere();
+        const newId = uid('geo_mir');
+        registerGeometry(newId, g);
+        return newId;
+      };
+
+      const snap: HistorySnapshot = {
+        plates: clonePlatesForHistory(s.plates),
+        activePlateId: s.activePlateId,
+      };
+
+      const newGeoId = mirrorGeo(model.geometryId);
+      const newOrigGeoId =
+        model.originalGeometryId === model.geometryId
+          ? newGeoId
+          : mirrorGeo(model.originalGeometryId);
+
+      const safePos = clampPositionAbovePlate(
+        newGeoId,
+        model.position,
+        model.rotation,
+        model.scale,
+        0
+      );
+
+      const cleanedPlate = plate.supports.some((sup) => sup.modelId === model.id)
+        ? { ...plate, ...removeSupportsForModel(plate, model.id, s.supportSettings) }
+        : plate;
+
+      return {
+        plates: s.plates.map((p) =>
+          p.id === s.activePlateId
+            ? {
+                ...cleanedPlate,
+                models: cleanedPlate.models.map((m) =>
+                  m.id === model.id
+                    ? {
+                        ...m,
+                        geometryId: newGeoId,
+                        originalGeometryId: newOrigGeoId,
+                        position: safePos,
+                      }
+                    : m
+                ),
+              }
+            : p
+        ),
+        selectedSupportIds: [],
+        historyPast: [...s.historyPast.slice(-24), snap],
+        historyFuture: [],
+        statusMessage: `${model.name} espelhada no eixo ${axis.toUpperCase()} (normais preservadas)`,
+      };
+    }),
+
+  fillActivePlateWithSelected: () =>
+    set((s) => {
+      const plate = s.plates.find((p) => p.id === s.activePlateId);
+      const src = plate?.models.find((m) => m.id === s.selectedModelId);
+      if (!plate || !src) {
+        return { statusMessage: 'Selecione uma peça para preencher a placa' };
+      }
+
+      const margin = 2.0;
+      const gap = 2.5;
+      const srcBounds = computeModelWorldBounds(src);
+      const halfW = srcBounds.width / 2;
+      const halfD = srcBounds.depth / 2;
+      const maxX = s.printer.widthMm / 2 - margin - halfW;
+      const maxZ = s.printer.depthMm / 2 - margin - halfD;
+      if (maxX < 0 || maxZ < 0) {
+        return { statusMessage: 'A peça selecionada já ocupa quase toda a placa' };
+      }
+
+      const existingBoxes = plate.models.map((m) => {
+        const b = computeModelWorldBounds(m);
+        return { minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ };
+      });
+
+      const overlapsAny = (cx: number, cz: number) => {
+        const cMinX = cx - halfW - gap;
+        const cMaxX = cx + halfW + gap;
+        const cMinZ = cz - halfD - gap;
+        const cMaxZ = cz + halfD + gap;
+        return existingBoxes.some(
+          (b) => !(cMaxX <= b.minX || cMinX >= b.maxX || cMaxZ <= b.minZ || cMinZ >= b.maxZ)
+        );
+      };
+
+      const stepX = Math.max(2, Math.min(6, srcBounds.width * 0.25));
+      const stepZ = Math.max(2, Math.min(6, srcBounds.depth * 0.25));
+
+      const srcBundle = extractSupportsForModel(plate, src.id);
+      const addedModels: ModelInstance[] = [];
+      let allSupports = [...plate.supports];
+      let allTrunks = [...plate.trunks];
+      let allBraces = [...plate.braces];
+      const MAX_COPIES = 64;
+
+      for (let z = -maxZ; z <= maxZ + 0.01 && addedModels.length < MAX_COPIES; z += stepZ) {
+        for (let x = -maxX; x <= maxX + 0.01 && addedModels.length < MAX_COPIES; x += stepX) {
+          const cx = Math.min(maxX, x);
+          const cz = Math.min(maxZ, z);
+          if (overlapsAny(cx, cz)) continue;
+
+          const newId = uid('mdl');
+          const dx = cx - src.position[0];
+          const dz = cz - src.position[2];
+          const copyIdx = plate.models.length + addedModels.length + 1;
+
+          const copy: ModelInstance = {
+            ...src,
+            id: newId,
+            name: `${src.name.replace(/\s*\(\d+\)$/, '')} (${copyIdx})`,
+            position: [cx, src.position[1], cz],
+            rotation: [...src.rotation] as Vec3,
+            scale: [...src.scale] as Vec3,
+            hollow: { ...src.hollow },
+          };
+          addedModels.push(copy);
+          existingBoxes.push({
+            minX: cx - halfW,
+            maxX: cx + halfW,
+            minZ: cz - halfD,
+            maxZ: cz + halfD,
+          });
+
+          if (srcBundle.supports.length > 0) {
+            const cloned = cloneSupportsWithOffset(srcBundle, newId, dx, 0, dz);
+            allSupports.push(...cloned.supports);
+            allTrunks.push(...cloned.trunks);
+            allBraces.push(...cloned.braces);
+          }
+        }
+      }
+
+      if (addedModels.length === 0) {
+        return { statusMessage: 'Não há mais espaço livre nesta placa para novas cópias' };
+      }
+
+      const snap: HistorySnapshot = {
+        plates: clonePlatesForHistory(s.plates),
+        activePlateId: s.activePlateId,
+      };
+      const nextStats = computeSupportStats(allSupports, allTrunks, allBraces, s.supportSettings);
+
+      return {
+        plates: s.plates.map((p) =>
+          p.id === s.activePlateId
+            ? {
+                ...p,
+                models: [...p.models, ...addedModels],
+                supports: allSupports,
+                trunks: allTrunks,
+                braces: allBraces,
+                supportStats: nextStats,
+              }
+            : p
+        ),
+        historyPast: [...s.historyPast.slice(-24), snap],
+        historyFuture: [],
+        statusMessage: `Placa preenchida: +${addedModels.length} ${
+          addedModels.length === 1 ? 'cópia adicionada' : 'cópias adicionadas'
+        }${srcBundle.supports.length > 0 ? ' (com suportes clonados)' : ''}!`,
       };
     }),
 

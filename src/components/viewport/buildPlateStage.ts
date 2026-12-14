@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import {
   buildOverhangColoredGeometry,
   buildUnifiedRaftGeometry,
-  createStrutGeometry,
   getGeometry,
 } from '../../engine/geometryUtils';
 import { getPlateOutOfBoundsViolations } from '../../engine/nestingEngine';
@@ -263,7 +262,8 @@ export function buildPlateStageGroup(
     group.add(capMesh);
   }
 
-  // Supports (Trunks, Branches, Tips, Mini-Supports, Cross-Bracing)
+  // Supports (Trunks, Branches, Tips, Mini-Supports, Cross-Bracing) — GPU InstancedMesh
+  // Batches thousands of support struts/spheres into just 3 draw calls per plate for 60 FPS!
   const pickableSupports: THREE.Object3D[] = [];
   const selectedSet = new Set(selectedSupportIds);
   const trunkMap = new Map(plate.trunks.map((t) => [t.id, t]));
@@ -272,43 +272,9 @@ export function buildPlateStageGroup(
     ? { clippingPlanes: [clippingPlane], clipShadows: true, side: THREE.DoubleSide }
     : {};
 
-  const trunkMatNormal = new THREE.MeshStandardMaterial({
-    color: '#10b981',
-    roughness: 0.45,
-    metalness: 0.1,
-    ...supportClipProps,
-  });
-  const trunkMatSelected = new THREE.MeshStandardMaterial({
-    color: '#facc15',
-    roughness: 0.35,
-    emissive: '#ca8a04',
-    emissiveIntensity: 0.35,
-    ...supportClipProps,
-  });
-  const tipMatIsland = new THREE.MeshStandardMaterial({
-    color: '#f97316',
-    roughness: 0.4,
-    ...supportClipProps,
-  });
-  const tipMatNormal = new THREE.MeshStandardMaterial({
-    color: '#34d399',
-    roughness: 0.45,
-    ...supportClipProps,
-  });
-  const braceMat = new THREE.MeshStandardMaterial({
-    color: '#06b6d4',
-    roughness: 0.4,
-    metalness: 0.15,
-    ...supportClipProps,
-  });
   const baseMat = new THREE.MeshStandardMaterial({
     color: '#0f766e',
     roughness: 0.55,
-    ...supportClipProps,
-  });
-  const miniMat = new THREE.MeshStandardMaterial({
-    color: '#a3e635',
-    roughness: 0.4,
     ...supportClipProps,
   });
 
@@ -321,55 +287,101 @@ export function buildPlateStageGroup(
     }
   }
 
+  // Instance entry descriptors
+  interface InstanceEntry {
+    matrix: THREE.Matrix4;
+    color: THREE.Color;
+    supportId: string; // '' for non-pickable braces
+  }
+
+  const cylEntries: InstanceEntry[] = [];
+  const coneEntries: InstanceEntry[] = [];
+  const sphereEntries: InstanceEntry[] = [];
+
+  const COL_TRUNK = new THREE.Color('#10b981');
+  const COL_SELECTED = new THREE.Color('#facc15');
+  const COL_TIP_ISLAND = new THREE.Color('#f97316');
+  const COL_TIP_NORMAL = new THREE.Color('#34d399');
+  const COL_BRACE = new THREE.Color('#06b6d4');
+  const COL_BASE = new THREE.Color('#0f766e');
+  const COL_MINI = new THREE.Color('#a3e635');
+
+  const _up = new THREE.Vector3(0, 1, 0);
+  const _start = new THREE.Vector3();
+  const _end = new THREE.Vector3();
+  const _dir = new THREE.Vector3();
+  const _mid = new THREE.Vector3();
+  const _quat = new THREE.Quaternion();
+  const _scale = new THREE.Vector3();
+
+  const pushStrut = (
+    target: InstanceEntry[],
+    start: [number, number, number],
+    end: [number, number, number],
+    radius: number,
+    color: THREE.Color,
+    supportId: string
+  ) => {
+    _start.set(start[0], start[1], start[2]);
+    _end.set(end[0], end[1], end[2]);
+    _dir.subVectors(_end, _start);
+    const len = _dir.length();
+    if (len < 0.05) return;
+    _mid.addVectors(_start, _end).multiplyScalar(0.5);
+    _quat.setFromUnitVectors(_up, _dir.divideScalar(len));
+    _scale.set(radius, len, radius);
+    const matrix = new THREE.Matrix4().compose(_mid, _quat, _scale);
+    target.push({ matrix, color, supportId });
+  };
+
+  const pushSphere = (
+    center: [number, number, number],
+    radius: number,
+    color: THREE.Color,
+    supportId: string
+  ) => {
+    _mid.set(center[0], center[1], center[2]);
+    _quat.identity();
+    _scale.set(radius, radius, radius);
+    const matrix = new THREE.Matrix4().compose(_mid, _quat, _scale);
+    sphereEntries.push({ matrix, color, supportId });
+  };
+
   for (const t of plate.trunks) {
     const anySelected = t.supportIds.some((sid) => selectedSet.has(sid));
-    const mat = anySelected ? trunkMatSelected : trunkMatNormal;
+    const col = anySelected ? COL_SELECTED : COL_TRUNK;
     const primarySupportId = t.supportIds[0] ?? '';
 
     if (!plate.unifiedRaft) {
-      const baseGeo = createStrutGeometry(
+      pushStrut(
+        coneEntries,
         [t.basePoint[0], 0, t.basePoint[2]],
         [t.basePoint[0], t.baseHeight, t.basePoint[2]],
         t.baseRadius,
-        t.baseRadius * 0.85,
-        12
+        anySelected ? COL_SELECTED : COL_BASE,
+        primarySupportId
       );
-      if (baseGeo) {
-        const m = new THREE.Mesh(baseGeo, anySelected ? trunkMatSelected : baseMat);
-        m.userData = { kind: 'support', supportId: primarySupportId, trunkId: t.id };
-        group.add(m);
-        pickableSupports.push(m);
-      }
     }
 
-    const trunkGeo = createStrutGeometry(
+    pushStrut(
+      cylEntries,
       [
         t.basePoint[0],
         plate.unifiedRaft ? (plate.raftThicknessMm || 0.9) * 0.8 : t.baseHeight,
         t.basePoint[2],
       ],
       t.topPoint,
-      t.radius * 1.08,
-      t.radius,
-      10
+      t.radius * 1.04,
+      col,
+      primarySupportId
     );
-    if (trunkGeo) {
-      const m = new THREE.Mesh(trunkGeo, mat);
-      m.userData = { kind: 'support', supportId: primarySupportId, trunkId: t.id };
-      group.add(m);
-      pickableSupports.push(m);
-    }
 
-    const jSphere = new THREE.Mesh(new THREE.SphereGeometry(t.radius * 1.12, 8, 6), mat);
-    jSphere.position.set(...t.topPoint);
-    jSphere.userData = { kind: 'support', supportId: primarySupportId, trunkId: t.id };
-    group.add(jSphere);
-    pickableSupports.push(jSphere);
+    pushSphere(t.topPoint, t.radius * 1.12, col, primarySupportId);
   }
 
   for (const s of plate.supports) {
     const isSel = selectedSet.has(s.id);
-    const tipMat = isSel ? trunkMatSelected : s.isIsland ? tipMatIsland : tipMatNormal;
+    const tipCol = isSel ? COL_SELECTED : s.isIsland ? COL_TIP_ISLAND : COL_TIP_NORMAL;
 
     const penMm = s.penetrationMm ?? 0.2;
     const nx = s.contactNormal?.[0] ?? 0;
@@ -382,78 +394,77 @@ export function buildPlateStageGroup(
       s.contactPoint[2] - (nz / nLen) * penMm,
     ];
 
-    const tipGeo = createStrutGeometry(
+    pushStrut(coneEntries, s.tipEndPoint, embeddedContact, s.branchRadius, tipCol, s.id);
+    pushSphere(embeddedContact, s.tipRadius * 1.1, tipCol, s.id);
+    pushSphere(
       s.tipEndPoint,
-      embeddedContact,
-      s.branchRadius,
-      s.tipRadius,
-      8
+      s.branchRadius * 1.02,
+      isSel ? COL_SELECTED : s.isMiniSupport ? COL_MINI : COL_TRUNK,
+      s.id
     );
-    if (tipGeo) {
-      const m = new THREE.Mesh(tipGeo, tipMat);
-      m.userData = { kind: 'support', supportId: s.id, trunkId: s.trunkId };
-      group.add(m);
-      pickableSupports.push(m);
-    }
-
-    const contactBall = new THREE.Mesh(new THREE.SphereGeometry(s.tipRadius * 1.1, 7, 6), tipMat);
-    contactBall.position.set(...embeddedContact);
-    contactBall.userData = { kind: 'support', supportId: s.id, trunkId: s.trunkId };
-    group.add(contactBall);
-    pickableSupports.push(contactBall);
-
-    const neckBall = new THREE.Mesh(
-      new THREE.SphereGeometry(s.branchRadius * 1.02, 7, 6),
-      isSel ? trunkMatSelected : s.isMiniSupport ? miniMat : trunkMatNormal
-    );
-    neckBall.position.set(...s.tipEndPoint);
-    neckBall.userData = { kind: 'support', supportId: s.id, trunkId: s.trunkId };
-    group.add(neckBall);
-    pickableSupports.push(neckBall);
 
     if (s.isMiniSupport && s.miniAnchorPoint) {
-      const miniGeo = createStrutGeometry(
+      pushStrut(
+        cylEntries,
         s.miniAnchorPoint,
         s.tipEndPoint,
-        s.tipRadius * 1.1,
-        s.branchRadius,
-        8
+        (s.tipRadius * 1.1 + s.branchRadius) * 0.5,
+        isSel ? COL_SELECTED : COL_MINI,
+        s.id
       );
-      if (miniGeo) {
-        const m = new THREE.Mesh(miniGeo, isSel ? trunkMatSelected : miniMat);
-        m.userData = { kind: 'support', supportId: s.id, trunkId: s.trunkId };
-        group.add(m);
-        pickableSupports.push(m);
-      }
       continue;
     }
 
     const trunk = trunkMap.get(s.trunkId);
     if (trunk) {
-      const branchGeo = createStrutGeometry(
+      pushStrut(
+        cylEntries,
         trunk.topPoint,
         s.tipEndPoint,
-        Math.max(s.branchRadius, trunk.radius * 0.85),
-        s.branchRadius,
-        8
+        (Math.max(s.branchRadius, trunk.radius * 0.85) + s.branchRadius) * 0.5,
+        isSel ? COL_SELECTED : COL_TRUNK,
+        s.id
       );
-      if (branchGeo) {
-        const m = new THREE.Mesh(branchGeo, isSel ? trunkMatSelected : trunkMatNormal);
-        m.userData = { kind: 'support', supportId: s.id, trunkId: s.trunkId };
-        group.add(m);
-        pickableSupports.push(m);
-      }
     }
   }
 
   for (const b of plate.braces) {
-    const bGeo = createStrutGeometry(b.start, b.end, b.radius, b.radius, 6);
-    if (bGeo) {
-      const m = new THREE.Mesh(bGeo, braceMat);
-      m.userData = { kind: 'brace', braceId: b.id };
-      group.add(m);
-    }
+    pushStrut(cylEntries, b.start, b.end, b.radius, COL_BRACE, '');
   }
+
+  const buildInstancedBatch = (
+    geo: THREE.BufferGeometry,
+    entries: InstanceEntry[],
+    roughness: number
+  ) => {
+    if (entries.length === 0) {
+      geo.dispose();
+      return;
+    }
+    const mat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      roughness,
+      metalness: 0.1,
+      ...supportClipProps,
+    });
+    const inst = new THREE.InstancedMesh(geo, mat, entries.length);
+    const supportIds: string[] = new Array(entries.length);
+    for (let i = 0; i < entries.length; i++) {
+      inst.setMatrixAt(i, entries[i].matrix);
+      inst.setColorAt(i, entries[i].color);
+      supportIds[i] = entries[i].supportId;
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.computeBoundingSphere();
+    inst.userData = { kind: 'support-instanced', instanceSupportIds: supportIds };
+    group.add(inst);
+    pickableSupports.push(inst);
+  };
+
+  buildInstancedBatch(new THREE.CylinderGeometry(1, 1, 1, 8, 1), cylEntries, 0.45);
+  buildInstancedBatch(new THREE.CylinderGeometry(0.45, 1, 1, 8, 1), coneEntries, 0.42);
+  buildInstancedBatch(new THREE.SphereGeometry(1, 7, 6), sphereEntries, 0.42);
 
   return { group, modelMeshes, pickableModels, pickableSupports, pickablePlateFloor: plateFloor };
 }

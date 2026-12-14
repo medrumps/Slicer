@@ -424,6 +424,9 @@ export interface SlicerState {
   autoArrangeActivePlate: () => void;
   cutSelectedModel: (cutPercent: number, addPin: boolean, sendTopToNewPlate: boolean) => void;
   repairSelectedModelMesh: () => void;
+  layModelFlatOnFace: (modelId: string, worldNormal: Vec3) => void;
+  mirrorSelectedModel: (axis: 'x' | 'y' | 'z') => void;
+  fillActivePlateWithSelected: () => void;
   addMeasurePoint: (pt: Vec3) => void;
   clearMeasurePoints: () => void;
 

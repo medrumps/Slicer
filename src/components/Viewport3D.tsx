@@ -370,6 +370,24 @@ export const Viewport3D: React.FC = () => {
         return;
       }
 
+      if (state.activeTool === 'lay-flat') {
+        const clipY = clipYRef.current;
+        const hits = raycaster
+          .intersectObjects(pickablesRef.current.models, false)
+          .filter((h) => clipY === null || h.point.y <= clipY + 0.05);
+        if (hits.length > 0 && hits[0].face) {
+          const hit = hits[0];
+          const face = hit.face!;
+          const modelId = hit.object.userData.modelId as string;
+          const normVec = face.normal
+            .clone()
+            .transformDirection(hit.object.matrixWorld)
+            .normalize();
+          state.layModelFlatOnFace(modelId, [normVec.x, normVec.y, normVec.z]);
+        }
+        return;
+      }
+
       if (state.activeTool === 'measure') {
         const clipY = clipYRef.current;
         const hits = raycaster
@@ -409,21 +427,36 @@ export const Viewport3D: React.FC = () => {
         return;
       }
 
+      const resolveSupportId = (hit: THREE.Intersection): string | undefined => {
+        const ud = hit.object.userData;
+        if (ud?.kind === 'support-instanced' && hit.instanceId !== undefined) {
+          const sid = (ud.instanceSupportIds as string[] | undefined)?.[hit.instanceId];
+          return sid || undefined;
+        }
+        return ud?.supportId as string | undefined;
+      };
+
       if (state.activeTool === 'delete-support') {
         const clipY = clipYRef.current;
         const hits = raycaster
           .intersectObjects(pickablesRef.current.supports, false)
           .filter((h) => clipY === null || h.point.y <= clipY + 0.05);
-        if (hits.length > 0) {
-          const sid = hits[0].object.userData.supportId as string | undefined;
-          if (sid) state.deleteSupportById(sid);
+        for (const h of hits) {
+          const sid = resolveSupportId(h);
+          if (sid) {
+            state.deleteSupportById(sid);
+            break;
+          }
         }
         return;
       }
 
-      const supHits = raycaster.intersectObjects(pickablesRef.current.supports, false);
-      if (supHits.length > 0) {
-        const sid = supHits[0].object.userData.supportId as string | undefined;
+      const clipYSup = clipYRef.current;
+      const supHits = raycaster
+        .intersectObjects(pickablesRef.current.supports, false)
+        .filter((h) => clipYSup === null || h.point.y <= clipYSup + 0.05);
+      for (const h of supHits) {
+        const sid = resolveSupportId(h);
         if (sid) {
           state.toggleSelectSupport(sid, e.shiftKey || e.ctrlKey);
           return;

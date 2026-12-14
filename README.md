@@ -12,8 +12,9 @@
 - **Múltiplas Placas no Mesmo Projeto:** organize peças em quantas mesas precisar, com **Visão Geral 3D** lado a lado e **Resumo Consolidado** expansível (resina em mL, tempo total e custo em R\$).
 - **Copiar & Colar (`Ctrl+C` / `Ctrl+V` / `Ctrl+D`) com Clonagem de Suportes:** replique uma ou várias peças selecionadas para encher uma placa inteira automaticamente em espaços livres sem sobreposição — **já clonando suportes, troncos e travas** junto com a peça!
 - **Mover entre Placas em 1 Clique:** menu rápido **`Mover p/ Placa...`** no topo do viewport 3D (com opção `+ Criar Nova Placa`) que move peças (preservando seus suportes) sem sobrepor as existentes.
-- **Empacotamento Compacto MABB + MaxRects 2D:** otimiza o ângulo horizontal (12 rotações) e encaixa peças no menor espaço possível da mesa (`Mágica` e `Organizar`), aproveitando cada milímetro.
-- **Régua 3D de Distância (`L`) & Reparo Automático de Malha:** meça distâncias exatas em milímetros entre quaisquer dois pontos da peça (para conferir encaixes e escala) e clique em **`Analisar & Reparar Malha`** na aba `Modelo` para corrigir normais invertidas, faces degeneradas e buracos de STLs quebrados.
+- **Empacotamento Compacto MABB + MaxRects 2D & Encher Placa (1 Clique):** otimiza o ângulo horizontal (12 rotações) e encaixa peças no menor espaço possível da mesa (`Mágica` e `Organizar`), além do botão **`Encher Placa`** para replicar automaticamente uma peça já com suportes clonados por toda a mesa livre.
+- **Colocar Face na Mesa (`F`), Espelhar (`Mirror X / Y / Z`), Régua 3D (`L`) & Reparo de Malha:** clique em **`Apoiar` (`F`)** e depois em qualquer face plana para apoiar a peça perfeitamente reta na mesa (`Y = 0`), espelhe peças simétricas preservando normais válidas (`X / Y / Z`), meça distâncias exatas em milímetros (`L`) e repare STLs quebrados com **`Analisar & Reparar Malha`**.
+- **Desempenho 60 FPS (`InstancedMesh` + Code-Splitting) & Auto-Save no `IndexedDB`:** milhares de suportes, troncos e travas são renderizados em apenas **3 draw calls** via `THREE.InstancedMesh`, o carregamento inicial usa *code-splitting* (`~71 kB` gzip no chunk principal), e seu projeto é salvo automaticamente em segundo plano no `IndexedDB` com banner de recuperação em 1 clique caso a aba feche ou dê F5.
 - **Prévia da Figura Montada (*Ver Montada*):** reconstrói estátuas fatiadas usando as coordenadas originais dos STLs (com botão `Girar 90°` para STLs Y-up do ZBrush), exibe a altura final montada em mm e permite escalar todas as peças proporcionalmente juntas.
 - **Estimativa Realista de Tempo MSLA:** modelagem física trapezoidal de aceleração/desaceleração do motor de passo do eixo Z (`~3,5 mm/s²`), suporte a **TSMC (Movimento em 2 Estágios)**, latência por camada do firmware Chitu/USB/LCD e tempo de homing/park.
 - **Calculadora de Custos & Exportação de Orçamento (Aba `Custos`):** alimentada ao vivo pelo volume (mL) e tempo de impressão do projeto inteiro ou da placa ativa, calculando **material**, **energia (W × kWh)**, **taxa de manutenção (%)**, **média de falhas (%)**, **retorno de investimento da máquina (R\$/hora)**, **custos administrativos (Modelagem 3D, Pintura, Outros)**, **margem de lucro (%)**, **Valor de Produção**, **Valor de Venda** e **Lucro Líquido Estimado**, com botões **Copiar**, **Card WhatsApp (PNG 900×1120 com foto 3D e preço final limpo)** e **Gerar PDF (A4)**.
@@ -85,6 +86,7 @@ npm run preview
 | `W` | Mover modelo (Gizmo 3D) |
 | `E` | Rotacionar modelo (Gizmo 3D) |
 | `R` | Escalar modelo (Gizmo 3D) |
+| `F` | Colocar Face na Mesa (*Lay Flat* — apoia face plana em `Y = 0`) |
 | `A` | Adicionar Suporte Manual |
 | `M` | Adicionar Micro-Suporte Peça-para-Peça (`Ø 0,20 mm`) |
 | `X` | Deletar Suporte Individual |
