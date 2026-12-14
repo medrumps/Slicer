@@ -705,10 +705,12 @@ export const createModelSlice: StateCreator<
           };
         });
 
-        const packedGroups: ModelInstance[][] =
-          orientedModels.length > 1
-            ? packModelsAcrossPlates(orientedModels, s.printer, 5.0)
-            : [orientedModels];
+        // Always run MaxRects + MABB Yaw packing (even for 1 piece, aligns long axis to the 130mm plate!)
+        const packedGroups: ModelInstance[][] = packModelsAcrossPlates(
+          orientedModels,
+          s.printer,
+          2.5
+        );
 
         let totalSupports = 0;
         let totalTrunks = 0;
@@ -1156,7 +1158,7 @@ export const createModelSlice: StateCreator<
         plates: clonePlatesForHistory(s.plates),
         activePlateId: s.activePlateId,
       };
-      const packed = computeCompactNesting(plate.models, s.printer, 4.5);
+      const packed = computeCompactNesting(plate.models, s.printer, 2.5);
 
       let updatedPlate: Plate = { ...plate };
       const arranged = plate.models.map((m) => {
