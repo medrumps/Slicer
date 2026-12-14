@@ -1,5 +1,84 @@
 import { StateCreator } from 'zustand';
-import { ModelInstance, Plate, Vec3 } from '../../types/slicer';
+import { ModelInstance, Plate, PrinterProfile, Vec3 } from '../../types/slicer';
+
+/**
+ * Finds a clean non-overlapping (X, Z) spot on the build plate for a pasted/duplicated/moved model,
+ * allowing repeated Ctrl+V to neatly fill the entire plate without stacking copies on top of each other.
+ */
+function findFreeSpotOnPlate(
+  src: ModelInstance,
+  existingModels: ModelInstance[],
+  printer: PrinterProfile,
+  gapMm = 4.0
+): Vec3 {
+  const srcBounds = computeModelWorldBounds(src);
+  const w = Math.max(4, srcBounds.width);
+  const d = Math.max(4, srcBounds.depth);
+  const halfW = w / 2;
+  const halfD = d / 2;
+  const maxX = Math.max(0, printer.widthMm / 2 - halfW - 2);
+  const maxZ = Math.max(0, printer.depthMm / 2 - halfD - 2);
+
+  const existingBoxes = existingModels.map((m) => computeModelWorldBounds(m));
+  const overlaps = (cx: number, cz: number) => {
+    const minX = cx - halfW - gapMm;
+    const maxBx = cx + halfW + gapMm;
+    const minZ = cz - halfD - gapMm;
+    const maxBz = cz + halfD + gapMm;
+    for (const b of existingBoxes) {
+      if (minX < b.maxX && maxBx > b.minX && minZ < b.maxZ && maxBz > b.minZ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  if (existingBoxes.length === 0) {
+    return [0, src.position[1], 0];
+  }
+
+  // First try right next to the source model (classic side-by-side Ctrl+V feel)
+  const stepX = w + gapMm;
+  const stepZ = d + gapMm;
+  const quickCandidates: [number, number][] = [
+    [src.position[0] + stepX, src.position[2]],
+    [src.position[0] - stepX, src.position[2]],
+    [src.position[0], src.position[2] + stepZ],
+    [src.position[0], src.position[2] - stepZ],
+  ];
+  for (const [cx, cz] of quickCandidates) {
+    if (Math.abs(cx) <= maxX && Math.abs(cz) <= maxZ && !overlaps(cx, cz)) {
+      return [cx, src.position[1], cz];
+    }
+  }
+
+  // Otherwise scan the entire build plate grid to fill empty space cleanly
+  const scanStep = Math.max(4, Math.min(w, d) * 0.45);
+  let bestSpot: [number, number] | null = null;
+  let bestDist = Infinity;
+  for (let z = -maxZ; z <= maxZ; z += scanStep) {
+    for (let x = -maxX; x <= maxX; x += scanStep) {
+      if (!overlaps(x, z)) {
+        const dist = Math.hypot(x, z);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestSpot = [x, z];
+        }
+      }
+    }
+  }
+  if (bestSpot) {
+    return [bestSpot[0], src.position[1], bestSpot[1]];
+  }
+
+  // Fallback: offset slightly so user can still see and drag it
+  const offset = ((existingModels.length % 5) + 1) * 6;
+  return [
+    Math.min(maxX, Math.max(-maxX, src.position[0] + offset)),
+    src.position[1],
+    Math.min(maxZ, Math.max(-maxZ, src.position[2] + offset)),
+  ];
+}
 import {
   clampPositionAbovePlate,
   computeCenterYForBottom,
@@ -9,7 +88,11 @@ import {
 } from '../../engine/geometryUtils';
 import { findOptimalOrientation } from '../../engine/orientEngine';
 import { cutModelWithKey } from '../../engine/cutEngine';
-import { computeCompactNesting, packModelsAcrossPlates } from '../../engine/nestingEngine';
+import {
+  computeCompactNesting,
+  computeModelWorldBounds,
+  packModelsAcrossPlates,
+} from '../../engine/nestingEngine';
 import { computeAssemblyStats } from '../../engine/assemblyEngine';
 import { generateSmartSupportsForPlate, computeSupportStats } from '../../engine/supportEngine';
 import { parseChituboxFile } from '../../engine/chituboxParser';
@@ -44,8 +127,11 @@ export const createModelSlice: StateCreator<
     | 'autoOrientSelectedModel'
     | 'centerSelectedModel'
     | 'duplicateSelectedModel'
+    | 'copySelectedModels'
+    | 'pasteClipboardModels'
     | 'deleteSelectedModel'
     | 'moveModelToPlate'
+    | 'moveSelectedModelsToPlate'
     | 'autoArrangeActivePlate'
     | 'cutSelectedModel'
   >
@@ -799,15 +885,20 @@ export const createModelSlice: StateCreator<
       const plate = s.plates.find((p) => p.id === s.activePlateId);
       const src = plate?.models.find((m) => m.id === s.selectedModelId);
       if (!src || !plate) return s;
+      const snap: HistorySnapshot = {
+        plates: clonePlatesForHistory(s.plates),
+        activePlateId: s.activePlateId,
+      };
+      const placedPos = findFreeSpotOnPlate(src, plate.models, s.printer);
       const copy: ModelInstance = {
         ...src,
         id: uid('mdl'),
-        name: `${src.name} (2)`,
-        position: [
-          src.position[0] + src.baseSize[0] * src.scale[0] + 6,
-          src.position[1],
-          src.position[2],
-        ],
+        name: `${src.name.replace(/\s*\(\d+\)$/, '')} (${plate.models.length + 1})`,
+        position: placedPos,
+        rotation: [...src.rotation] as Vec3,
+        scale: [...src.scale] as Vec3,
+        hollow: { ...src.hollow },
+        drainHoles: src.drainHoles.map((h) => ({ ...h })),
       };
       return {
         plates: s.plates.map((p) =>
@@ -815,6 +906,97 @@ export const createModelSlice: StateCreator<
         ),
         selectedModelId: copy.id,
         selectedModelIds: [copy.id],
+        historyPast: [...s.historyPast.slice(-24), snap],
+        historyFuture: [],
+        statusMessage: `Peça duplicada: ${copy.name}`,
+      };
+    }),
+
+  copySelectedModels: () =>
+    set((s) => {
+      const targetIds = new Set(
+        s.selectedModelIds.length > 0
+          ? s.selectedModelIds
+          : s.selectedModelId
+          ? [s.selectedModelId]
+          : []
+      );
+      if (targetIds.size === 0) {
+        return { statusMessage: 'Selecione uma ou mais peças antes de copiar (Ctrl+C)' };
+      }
+      const copied: ModelInstance[] = [];
+      for (const p of s.plates) {
+        for (const m of p.models) {
+          if (targetIds.has(m.id)) {
+            copied.push({
+              ...m,
+              position: [...m.position] as Vec3,
+              rotation: [...m.rotation] as Vec3,
+              scale: [...m.scale] as Vec3,
+              hollow: { ...m.hollow },
+              drainHoles: m.drainHoles.map((h) => ({ ...h })),
+            });
+          }
+        }
+      }
+      if (copied.length === 0) return s;
+      return {
+        clipboardModels: copied,
+        statusMessage:
+          copied.length === 1
+            ? `Copiado: "${copied[0].name}" — aperte Ctrl+V para colar nesta ou em outra placa`
+            : `${copied.length} peças copiadas — aperte Ctrl+V para colar em qualquer placa`,
+      };
+    }),
+
+  pasteClipboardModels: () =>
+    set((s) => {
+      if (s.clipboardModels.length === 0) {
+        return { statusMessage: 'Nenhuma peça copiada — selecione uma peça e aperte Ctrl+C primeiro' };
+      }
+      const targetPlate = s.plates.find((p) => p.id === s.activePlateId);
+      if (!targetPlate) return s;
+
+      const snap: HistorySnapshot = {
+        plates: clonePlatesForHistory(s.plates),
+        activePlateId: s.activePlateId,
+      };
+
+      const workingModels = [...targetPlate.models];
+      const pastedIds: string[] = [];
+
+      for (const src of s.clipboardModels) {
+        const freePos = findFreeSpotOnPlate(src, workingModels, s.printer);
+        const baseName = src.name.replace(/\s*\(\d+\)$/, '');
+        const existingSame = workingModels.filter((m) =>
+          m.name.startsWith(baseName)
+        ).length;
+        const pasted: ModelInstance = {
+          ...src,
+          id: uid('mdl'),
+          name: existingSame > 0 ? `${baseName} (${existingSame + 1})` : baseName,
+          position: freePos,
+          rotation: [...src.rotation] as Vec3,
+          scale: [...src.scale] as Vec3,
+          hollow: { ...src.hollow },
+          drainHoles: src.drainHoles.map((h) => ({ ...h })),
+        };
+        workingModels.push(pasted);
+        pastedIds.push(pasted.id);
+      }
+
+      return {
+        plates: s.plates.map((p) =>
+          p.id === s.activePlateId ? { ...p, models: workingModels } : p
+        ),
+        selectedModelId: pastedIds[pastedIds.length - 1] ?? s.selectedModelId,
+        selectedModelIds: pastedIds,
+        historyPast: [...s.historyPast.slice(-24), snap],
+        historyFuture: [],
+        statusMessage:
+          pastedIds.length === 1
+            ? `Peça colada em ${targetPlate.name} (${workingModels.length} peças na placa)`
+            : `${pastedIds.length} peças coladas em ${targetPlate.name}`,
       };
     }),
 
@@ -840,14 +1022,21 @@ export const createModelSlice: StateCreator<
 
   moveModelToPlate: (modelId, targetPlateId) =>
     set((s) => {
-      if (targetPlateId === s.activePlateId) return s;
-      const srcPlate = s.plates.find((p) => p.id === s.activePlateId);
-      const model = srcPlate?.models.find((m) => m.id === modelId);
-      if (!model) return s;
+      const srcPlate = s.plates.find((p) => p.models.some((m) => m.id === modelId));
+      if (!srcPlate || srcPlate.id === targetPlateId) return s;
+      const model = srcPlate.models.find((m) => m.id === modelId);
+      const dstPlate = s.plates.find((p) => p.id === targetPlateId);
+      if (!model || !dstPlate) return s;
+
+      const snap: HistorySnapshot = {
+        plates: clonePlatesForHistory(s.plates),
+        activePlateId: s.activePlateId,
+      };
+      const freePos = findFreeSpotOnPlate(model, dstPlate.models, s.printer);
 
       return {
         plates: s.plates.map((p) => {
-          if (p.id === s.activePlateId) {
+          if (p.id === srcPlate.id) {
             return {
               ...p,
               models: p.models.filter((m) => m.id !== modelId),
@@ -857,13 +1046,105 @@ export const createModelSlice: StateCreator<
           if (p.id === targetPlateId) {
             return {
               ...p,
-              models: [...p.models, { ...model, position: [0, model.position[1], 0] }],
+              models: [...p.models, { ...model, position: freePos }],
             };
           }
           return p;
         }),
-        selectedModelId: null,
-        statusMessage: `Modelo movido para ${s.plates.find((p) => p.id === targetPlateId)?.name}`,
+        activePlateId: targetPlateId,
+        selectedModelId: model.id,
+        selectedModelIds: [model.id],
+        historyPast: [...s.historyPast.slice(-24), snap],
+        historyFuture: [],
+        statusMessage: `"${model.name}" movido para ${dstPlate.name}`,
+      };
+    }),
+
+  moveSelectedModelsToPlate: (targetPlateId) =>
+    set((s) => {
+      const targetIds = new Set(
+        s.selectedModelIds.length > 0
+          ? s.selectedModelIds
+          : s.selectedModelId
+          ? [s.selectedModelId]
+          : []
+      );
+      if (targetIds.size === 0) return s;
+
+      const snap: HistorySnapshot = {
+        plates: clonePlatesForHistory(s.plates),
+        activePlateId: s.activePlateId,
+      };
+
+      let nextPlates = s.plates;
+      let destId = targetPlateId;
+      let destName = '';
+
+      if (targetPlateId === '__new__') {
+        const newId = uid('plate');
+        destName = `Placa ${s.plates.length + 1}`;
+        const newPlate: Plate = {
+          id: newId,
+          name: destName,
+          models: [],
+          supports: [],
+          trunks: [],
+          braces: [],
+          unifiedRaft: s.supportSettings.enableUnifiedRaft,
+          raftThicknessMm: s.supportSettings.raftThicknessMm,
+          supportStats: emptyStats(),
+        };
+        nextPlates = [...s.plates, newPlate];
+        destId = newId;
+      } else {
+        const existing = s.plates.find((p) => p.id === targetPlateId);
+        if (!existing) return s;
+        destName = existing.name;
+      }
+
+      const movingModels: ModelInstance[] = [];
+      const strippedPlates = nextPlates.map((p) => {
+        if (p.id === destId) return p;
+        let updated: Plate = p;
+        const remaining: ModelInstance[] = [];
+        for (const m of p.models) {
+          if (targetIds.has(m.id)) {
+            movingModels.push(m);
+            updated = {
+              ...updated,
+              ...removeSupportsForModel(updated, m.id, s.supportSettings),
+            };
+          } else {
+            remaining.push(m);
+          }
+        }
+        return remaining.length !== p.models.length ? { ...updated, models: remaining } : p;
+      });
+
+      if (movingModels.length === 0) return s;
+
+      const finalPlates = strippedPlates.map((p) => {
+        if (p.id !== destId) return p;
+        const working = [...p.models];
+        for (const m of movingModels) {
+          const freePos = findFreeSpotOnPlate(m, working, s.printer);
+          working.push({ ...m, position: freePos });
+        }
+        return { ...p, models: working };
+      });
+
+      return {
+        plates: finalPlates,
+        activePlateId: destId,
+        selectedModelId: movingModels[movingModels.length - 1]?.id ?? null,
+        selectedModelIds: movingModels.map((m) => m.id),
+        selectedSupportIds: [],
+        historyPast: [...s.historyPast.slice(-24), snap],
+        historyFuture: [],
+        statusMessage:
+          movingModels.length === 1
+            ? `"${movingModels[0].name}" movido para ${destName}`
+            : `${movingModels.length} peças movidas para ${destName}`,
       };
     }),
 

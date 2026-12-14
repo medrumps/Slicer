@@ -12,6 +12,9 @@ import {
   ArrowLeft,
   Check,
   Wand2,
+  Copy,
+  ClipboardPaste,
+  ArrowRightLeft,
 } from 'lucide-react';
 import { ActiveTool, ModelInstance, ViewMode } from '../../types/slicer';
 import { useSlicerStore } from '../../store/useSlicerStore';
@@ -44,12 +47,16 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
   const showBuildVolume = useSlicerStore((s) => s.showBuildVolume);
   const xrayMode = useSlicerStore((s) => s.xrayMode);
   const clippingPercent = useSlicerStore((s) => s.clippingPercent);
+  const clipboardCount = useSlicerStore((s) => s.clipboardModels.length);
   const layerHeightMm = useSlicerStore((s) => s.printSettings.layerHeightMm);
   const zLiftMm = useSlicerStore((s) => s.supportSettings.zLiftMm);
 
   const autoOrientSelectedModel = useSlicerStore((s) => s.autoOrientSelectedModel);
   const dropSelectedModelToBed = useSlicerStore((s) => s.dropSelectedModelToBed);
   const autoArrangeActivePlate = useSlicerStore((s) => s.autoArrangeActivePlate);
+  const copySelectedModels = useSlicerStore((s) => s.copySelectedModels);
+  const pasteClipboardModels = useSlicerStore((s) => s.pasteClipboardModels);
+  const moveSelectedModelsToPlate = useSlicerStore((s) => s.moveSelectedModelsToPlate);
   const toggleAssemblyPreview = useSlicerStore((s) => s.toggleAssemblyPreview);
   const toggleAssemblyRotateX90 = useSlicerStore((s) => s.toggleAssemblyRotateX90);
   const toggleXrayMode = useSlicerStore((s) => s.toggleXrayMode);
@@ -239,6 +246,63 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
             <div className="pointer-events-none flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#121622]/85 border border-slate-700/80 text-slate-400 text-xs backdrop-blur">
               <span className="w-2 h-2 rounded-full bg-slate-600" />
               <span>Nenhum modelo selecionado</span>
+            </div>
+          )}
+
+          {/* Quick Copy / Paste & Move-to-Plate strip right on the 3D viewport */}
+          {(selectedModel || selectedModelIds.length > 0 || clipboardCount > 0) && (
+            <div className="flex items-center gap-1 px-1.5 py-1 rounded-lg bg-[#121622]/90 border border-slate-700/80 backdrop-blur">
+              {(selectedModel || selectedModelIds.length > 0) && (
+                <button
+                  onClick={copySelectedModels}
+                  title="Copiar peça(s) selecionada(s) (Ctrl+C)"
+                  className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium text-slate-200 hover:bg-slate-800 transition cursor-pointer"
+                >
+                  <Copy className="w-3 h-3 text-sky-400" />
+                  <span className="hidden md:inline">Copiar</span>
+                </button>
+              )}
+
+              {clipboardCount > 0 && (
+                <button
+                  onClick={pasteClipboardModels}
+                  title="Colar na placa atual (Ctrl+V — repita para encher a placa)"
+                  className="flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-[11px] font-semibold text-emerald-200 transition cursor-pointer"
+                >
+                  <ClipboardPaste className="w-3 h-3" />
+                  <span>Colar ({clipboardCount})</span>
+                </button>
+              )}
+
+              {(selectedModel || selectedModelIds.length > 0) && (
+                <div className="flex items-center gap-1 pl-1 border-l border-slate-700/70">
+                  <ArrowRightLeft className="w-3 h-3 text-amber-400 shrink-0" />
+                  <select
+                    aria-label="Mover peça(s) para outra placa"
+                    value=""
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        moveSelectedModelsToPlate(e.target.value);
+                      }
+                    }}
+                    className="bg-transparent text-[11px] font-medium text-amber-200 focus:outline-none cursor-pointer pr-1"
+                  >
+                    <option value="" className="bg-slate-900 text-slate-400">
+                      Mover p/ Placa...
+                    </option>
+                    {plates
+                      .filter((p) => p.id !== activePlateId)
+                      .map((p) => (
+                        <option key={p.id} value={p.id} className="bg-slate-900 text-slate-100">
+                          → {p.name} ({p.models.length})
+                        </option>
+                      ))}
+                    <option value="__new__" className="bg-slate-900 text-emerald-300">
+                      + Criar Nova Placa
+                    </option>
+                  </select>
+                </div>
+              )}
             </div>
           )}
         </div>

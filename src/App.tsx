@@ -71,6 +71,21 @@ export const App: React.FC = () => {
         state.redo();
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && k === 'c') {
+        e.preventDefault();
+        state.copySelectedModels();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && k === 'v') {
+        e.preventDefault();
+        state.pasteClipboardModels();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && k === 'd') {
+        e.preventDefault();
+        state.duplicateSelectedModel();
+        return;
+      }
       if (k === 'q' || e.key === 'Escape') state.setActiveTool('select');
       else if (k === 'w') state.setActiveTool('move');
       else if (k === 'e') state.setActiveTool('rotate');

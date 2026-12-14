@@ -256,6 +256,7 @@ export interface SlicerState {
   selectedModelId: string | null;
   selectedModelIds: string[];
   selectedSupportIds: string[];
+  clipboardModels: ModelInstance[];
   showOverhangHeatmap: boolean;
   showBuildVolume: boolean;
   assemblyPreview: boolean;
@@ -323,8 +324,11 @@ export interface SlicerState {
   autoOrientSelectedModel: (withSupports?: boolean, allPlates?: boolean) => void;
   centerSelectedModel: () => void;
   duplicateSelectedModel: () => void;
+  copySelectedModels: () => void;
+  pasteClipboardModels: () => void;
   deleteSelectedModel: () => void;
   moveModelToPlate: (modelId: string, targetPlateId: string) => void;
+  moveSelectedModelsToPlate: (targetPlateId: string | '__new__') => void;
   autoArrangeActivePlate: () => void;
   cutSelectedModel: (cutPercent: number, addPin: boolean, sendTopToNewPlate: boolean) => void;
 
