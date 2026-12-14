@@ -464,13 +464,29 @@ export function buildSupportsMergedGeometry(
   }
 
   for (const s of supports) {
-    // Contact sphere for clean tip attachment
-    const tipSphere = new THREE.SphereGeometry(s.tipRadius * 1.05, 8, 6);
-    tipSphere.translate(s.contactPoint[0], s.contactPoint[1], s.contactPoint[2]);
+    // Tip penetration (0.15–0.25mm into model along -contactNormal) creates 3–5 cured layers of
+    // solid resin weld, preventing tips from tearing off under FEP peel force!
+    const penMm =
+      s.loadClass === 'heavy' ? 0.25 : s.loadClass === 'medium' ? 0.2 : 0.15;
+    const nx = s.contactNormal?.[0] ?? 0;
+    const ny = s.contactNormal?.[1] ?? -1;
+    const nz = s.contactNormal?.[2] ?? 0;
+    const nLen = Math.hypot(nx, ny, nz) || 1;
+    const embeddedContact: Vec3 = [
+      s.contactPoint[0] - (nx / nLen) * penMm,
+      s.contactPoint[1] - (ny / nLen) * penMm,
+      s.contactPoint[2] - (nz / nLen) * penMm,
+    ];
+
+    // Contact sphere embedded slightly inside surface for strong peel-resistant attachment
+    const tipSphere = new THREE.SphereGeometry(s.tipRadius * 1.15, 8, 6);
+    tipSphere.translate(embeddedContact[0], embeddedContact[1], embeddedContact[2]);
     pushClean(tipSphere);
 
-    // Tapered tip cone
-    pushClean(createStrutGeometry(s.tipEndPoint, s.contactPoint, s.branchRadius, s.tipRadius, 8));
+    // Tapered tip cone extending cleanly into the embedded contact point
+    pushClean(
+      createStrutGeometry(s.tipEndPoint, embeddedContact, s.branchRadius, s.tipRadius, 8)
+    );
 
     // Mini-support (part-to-part): connects tipEndPoint directly to lower solid anchor
     if (s.isMiniSupport && s.miniAnchorPoint) {

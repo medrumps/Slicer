@@ -271,6 +271,7 @@ export function generateSmartSupportsForPlate(
 
   const allBvhs = worldMeshes.map((w) => w.bvh);
   const rawCandidates: CandidatePoint[] = [];
+  const modelWeightBoost = new Map<string, number>();
 
   const criticalCos = -Math.cos((settings.overhangAngleDeg * Math.PI) / 180);
   // Tighter spatial spacing so sharp rims & overhang spans never get skipped
@@ -279,6 +280,16 @@ export function generateSmartSupportsForPlate(
   const hitOuter = { point: new THREE.Vector3(), distance: 0, faceIndex: 0 };
 
   for (const { model, geometry, bvh, outerShellBvh, worldHoleCenters } of worldMeshes) {
+    // Load-aware reinforcement: heavy solid parts generate much higher FEP peel force
+    const scaleVol = Math.abs(model.scale[0] * model.scale[1] * model.scale[2]);
+    const modelVolMl = (model.baseVolumeMm3 * scaleVol) / 1000;
+    const wBoost =
+      !model.hollow.enabled && modelVolMl >= 8
+        ? 1.0 + Math.min(0.42, (modelVolMl - 8) / 45)
+        : modelVolMl >= 25
+        ? 1.15
+        : 1.0;
+    modelWeightBoost.set(model.id, wBoost);
     // Helper: returns true if a point is on the sealed interior cavity wall (far from outer shell & drain holes)
     const isSealedInterior = (p: THREE.Vector3): boolean => {
       if (!outerShellBvh) return false;
@@ -378,12 +389,12 @@ export function generateSmartSupportsForPlate(
       if (t % overhangStride === 0 && triNormal.y <= criticalCos) {
         centroid.copy(v0).add(v1).add(v2).divideScalar(3);
         if (centroid.y >= 0.45 && !isSealedInterior(centroid)) {
-          const isFlat = triNormal.y < -0.9;
-          const isSteep = triNormal.y < -0.8;
+          const isFlat = triNormal.y < -0.88;
+          const isSteep = triNormal.y < -0.72;
           const loadClass: 'light' | 'medium' | 'heavy' =
-            isFlat && (centroid.y <= heavyAnchorMaxY || area > 3.5)
+            (centroid.y <= heavyAnchorMaxY && triNormal.y < -0.75) || (isFlat && area > 3.0)
               ? 'heavy'
-              : isSteep && (centroid.y <= heavyAnchorMaxY + modelHeight * 0.25 || area > 1.2)
+              : isSteep || centroid.y <= modelMinY + modelHeight * 0.45
               ? 'medium'
               : 'light';
           rawCandidates.push({
@@ -402,7 +413,12 @@ export function generateSmartSupportsForPlate(
             point: lowestV.clone(),
             normal: triNormal.clone(),
             isIsland: false,
-            loadClass: lowestV.y <= heavyAnchorMaxY ? 'medium' : 'light',
+            loadClass:
+              lowestV.y <= heavyAnchorMaxY
+                ? 'heavy'
+                : lowestV.y <= modelMinY + modelHeight * 0.5
+                ? 'medium'
+                : 'light',
             priority: Math.abs(triNormal.y) * 18 - lowestV.y * 0.02,
           });
         }
@@ -493,10 +509,13 @@ export function generateSmartSupportsForPlate(
   const selected: CandidatePoint[] = [];
   for (const cand of rawCandidates) {
     const isSteepRed = cand.normal.y < -0.78;
+    const wBoost = modelWeightBoost.get(cand.modelId) ?? 1.0;
     const minDist = cand.isIsland
       ? 2.2
+      : cand.loadClass === 'heavy' && wBoost > 1.05
+      ? Math.max(2.5, spacingMm * 0.72)
       : isSteepRed
-      ? Math.max(3.2, spacingMm * 0.85)
+      ? Math.max(3.0, spacingMm * 0.82)
       : spacingMm * 1.15;
     let tooClose = false;
     for (const s of selected) {
@@ -528,21 +547,24 @@ export function generateSmartSupportsForPlate(
 
   const pendingTips: PendingTip[] = [];
   for (const cand of selected) {
-    // Adaptive tip sizing: ultra-fine micro-tips on light zones to minimize marks & ease removal!
+    // Load-aware adaptive tip sizing:
+    // - Solid / heavy models automatically reinforce bottom/medium anchors to resist FEP peel force
+    // - Upper/delicate zones keep fine tips (~0.24-0.28mm) for easy removal & minimal marks
+    const wBoost = modelWeightBoost.get(cand.modelId) ?? 1.0;
     const tipDiameter =
       cand.loadClass === 'heavy'
-        ? settings.tipDiameterMm * 1.15
+        ? Math.min(0.78, Math.max(0.45, settings.tipDiameterMm * 1.25) * wBoost)
         : cand.loadClass === 'medium'
-        ? Math.max(0.24, settings.tipDiameterMm * 0.84)
-        : Math.max(0.18, settings.tipDiameterMm * 0.6);
+        ? Math.min(0.58, Math.max(0.32, settings.tipDiameterMm * 0.95) * (1 + (wBoost - 1) * 0.55))
+        : Math.max(0.24, settings.tipDiameterMm * 0.72);
     const tipRadius = tipDiameter / 2;
 
     const branchDiameter =
       cand.loadClass === 'heavy'
-        ? Math.max(tipDiameter * 1.5, settings.shaftDiameterMm * 0.82)
+        ? Math.max(tipDiameter * 1.6, settings.shaftDiameterMm * 0.9 * Math.min(1.2, wBoost))
         : cand.loadClass === 'medium'
-        ? Math.max(tipDiameter * 1.45, settings.shaftDiameterMm * 0.66)
-        : Math.max(0.46, settings.shaftDiameterMm * 0.5);
+        ? Math.max(tipDiameter * 1.5, settings.shaftDiameterMm * 0.72)
+        : Math.max(0.52, settings.shaftDiameterMm * 0.55);
     const branchRadius = branchDiameter / 2;
 
     const baseTipLen =
