@@ -52,7 +52,8 @@
 ### 6. Fatiador GPU em Web Worker & Exportação Nativa `.ctb` v3
 - **Fatiamento Camada a Camada na GPU em Segundo Plano (`Web Worker` + `OffscreenCanvas`):** fatia modelos, cavidades vazadas, furos e suportes sem travar a interface (com fallback automático na thread principal), com **Anti-Aliasing GPU (`1x / 2x / 4x`)**, **Compensação de Pé-de-Elefante (erosão das camadas de base em mm)**, **Camadas de Transição** e **TSMC (Movimento em 2 Estágios)**.
 - **Diagnóstico Pós-Fatiamento (estilo UVtools):** detecta **Ilhas** (vermelho) com botão **Suportar Todas as Ilhas** em 1 clique e **Ventosas** (roxo) com botão **Furar Ventosas Automaticamente** em 1 clique.
-- **Exportador Binário `.ctb` v3 (compatível com UVtools / ChiTuBox / Creality LD-002H):** cabeçalho oficial de 112 bytes, `SlicerInfo`, `LayerDefEx` (84B/camada com exposição de transição e TSMC), criptografia XOR Chitu, miniaturas RGB15 RLE (`400×300` e `200×125`) e orientação nativa de LCD retrato (`1620×2560` na LD-002H), com suporte a **exportação em lote** de todas as placas.
+- **Exportador Binário `.ctb` v3 + `.goo` (Elegoo) + STL Pré-Suportado:** exporte `.ctb` v3 (Creality / Phrozen / Elegoo antigas), **`.goo` v3.0 nativo** (Elegoo Saturn 3/4, Mars 4/5, Jupiter SE) ou **STL Pré-Suportado** (peça + suportes + raft centralizados em um único `.stl`), além de **exportação em lote** de todas as placas.
+- **PWA Instalável Offline & Pincel de Zona Proibida (`B`):** instale o ResinFlow como aplicativo desktop (Chrome/Edge) para usar **100% offline**, use **`Proibir` (`B`)** para proteger áreas delicadas (rosto/detalhes) contra suportes automáticos, gere uma **Placa de Calibração de Resina** em 1 clique no menu **`+ Demo`**, e acompanhe seu **Estoque de Resina (Garrafas mL) & Diário de Impressões** na aba `Custos`.
 
 ---
 
@@ -90,6 +91,7 @@ npm run preview
 | `A` | Adicionar Suporte Manual |
 | `M` | Adicionar Micro-Suporte Peça-para-Peça (`Ø 0,20 mm`) |
 | `X` | Deletar Suporte Individual |
+| `B` | Pincel Zona Proibida (*Support Blocker* — protege rosto/detalhes) |
 | `P` | Pincel 3D (Pintar & Dividir Partes) |
 | `L` | Régua 3D (Medir distância exata em mm entre 2 pontos) |
 | `Ctrl + C` | Copiar peça(s) selecionada(s) (com suportes) |

@@ -11,6 +11,7 @@ import {
   Pin,
   Ruler,
   ArrowDownToLine,
+  Ban,
 } from 'lucide-react';
 import { useSlicerStore } from '../store/useSlicerStore';
 import { ActiveTool } from '../types/slicer';
@@ -146,6 +147,15 @@ export const LeftToolbar: React.FC = () => {
         active={activeTool === 'delete-support'}
         accent="rose"
         onClick={() => setTool(activeTool === 'delete-support' ? 'select' : 'delete-support')}
+      />
+      <ToolBtn
+        icon={<Ban className="w-4 h-4" />}
+        shortLabel="Proibir"
+        tooltip="Zona Proibida p/ Suportes (Clique para proteger rosto/detalhes • Shift+Clique limpa)"
+        shortcut="B"
+        active={activeTool === 'block-support'}
+        accent="rose"
+        onClick={() => setTool(activeTool === 'block-support' ? 'select' : 'block-support')}
       />
       <ToolBtn
         icon={<CircleDot className="w-4 h-4" />}

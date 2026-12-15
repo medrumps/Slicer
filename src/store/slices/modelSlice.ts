@@ -145,6 +145,8 @@ export const createModelSlice: StateCreator<
     | 'layModelFlatOnFace'
     | 'mirrorSelectedModel'
     | 'fillActivePlateWithSelected'
+    | 'addSupportBlockerZone'
+    | 'clearSupportBlockerZones'
     | 'addMeasurePoint'
     | 'clearMeasurePoints'
   >
@@ -486,7 +488,10 @@ export const createModelSlice: StateCreator<
     set((s) => {
       const plate = s.plates.find((p) => p.id === s.activePlateId);
       const count = plate?.models.length ?? 0;
-      const lift = kind === 'calibration-cube' ? 0 : s.supportSettings.zLiftMm;
+      const lift =
+        kind === 'calibration-cube' || kind === 'resin-calibration'
+          ? 0
+          : s.supportSettings.zLiftMm;
       const offsetX = count === 0 ? 0 : (count % 2 === 0 ? -1 : 1) * Math.min(35, count * 18);
 
       const newModel: ModelInstance = {
@@ -1686,6 +1691,46 @@ export const createModelSlice: StateCreator<
         }${srcBundle.supports.length > 0 ? ' (com suportes clonados)' : ''}!`,
       };
     }),
+
+  addSupportBlockerZone: (modelId, localCenter, radiusMm = 5.5) =>
+    set((s) => {
+      const plate = s.plates.find((p) => p.id === s.activePlateId);
+      const model = plate?.models.find((m) => m.id === modelId);
+      if (!plate || !model) return s;
+
+      const existing = model.blockedZones ?? [];
+      const nextZones = [...existing, { id: uid('blk'), localCenter, radiusMm }];
+      return {
+        plates: s.plates.map((p) =>
+          p.id === s.activePlateId
+            ? {
+                ...p,
+                models: p.models.map((m) =>
+                  m.id === modelId ? { ...m, blockedZones: nextZones } : m
+                ),
+              }
+            : p
+        ),
+        statusMessage: `Zona Proibida marcada em ${model.name} (${nextZones.length} ${
+          nextZones.length === 1 ? 'área protegida' : 'áreas protegidas'
+        }) — clique em Gerar Suportes para aplicar`,
+      };
+    }),
+
+  clearSupportBlockerZones: (modelId) =>
+    set((s) => ({
+      plates: s.plates.map((p) =>
+        p.id === s.activePlateId
+          ? {
+              ...p,
+              models: p.models.map((m) =>
+                m.id === modelId ? { ...m, blockedZones: [] } : m
+              ),
+            }
+          : p
+      ),
+      statusMessage: 'Zonas Proibidas removidas da peça selecionada',
+    })),
 
   addMeasurePoint: (pt) =>
     set((s) => {

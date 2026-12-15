@@ -148,7 +148,7 @@ export async function parseModelFile(file: File): Promise<{
  * Generates built-in demo 3D models with realistic overhangs & islands for instant testing.
  */
 export function createDemoGeometry(
-  kind: 'miniature-bust' | 'overhang-arch' | 'calibration-cube'
+  kind: 'miniature-bust' | 'overhang-arch' | 'calibration-cube' | 'resin-calibration'
 ): { geometry: THREE.BufferGeometry; size: Vec3; volumeMm3: number; name: string } {
   const parts: THREE.BufferGeometry[] = [];
 
@@ -164,6 +164,52 @@ export function createDemoGeometry(
     pushPart(new THREE.BoxGeometry(10, 10, 10));
     const merged = mergeGeometries(parts, false)!;
     return { ...normalizeGeometry(merged), name: 'Cubo Calibração 10mm' };
+  }
+
+  if (kind === 'resin-calibration') {
+    // Parametric Resin Exposure Calibration Plate (40 x 24 x 5 mm — prints flat in ~12 min!)
+    // 1. Flat base plate (40 x 1.6 x 24 mm)
+    const base = new THREE.BoxGeometry(40, 1.6, 24);
+    base.translate(0, 0.8, 0);
+    pushPart(base);
+
+    // 2. Five progressive positive pins (Ø 2.4, 1.8, 1.2, 0.8, 0.5 mm) for under-exposure test
+    const pinDiams = [2.4, 1.8, 1.2, 0.8, 0.5];
+    pinDiams.forEach((d, idx) => {
+      const pin = new THREE.CylinderGeometry(d / 2, d / 2, 3.4, 16);
+      pin.translate(-14 + idx * 7, 1.6 + 1.7, -6.5);
+      pushPart(pin);
+    });
+
+    // 3. Stepped thin-wall bars (0.4, 0.7, 1.0, 1.5 mm) for dimensional accuracy / over-exposure
+    const wallWidths = [0.4, 0.7, 1.0, 1.5];
+    wallWidths.forEach((w, idx) => {
+      const wall = new THREE.BoxGeometry(w, 2.8, 7.5);
+      wall.translate(-14 + idx * 4.2, 1.6 + 1.4, 5.5);
+      pushPart(wall);
+    });
+
+    // 4. Mini bridge & twin cones (positive vs negative tip sharpness test)
+    const postL = new THREE.BoxGeometry(2.2, 3.2, 2.2);
+    postL.translate(4, 1.6 + 1.6, 5.5);
+    pushPart(postL);
+    const postR = new THREE.BoxGeometry(2.2, 3.2, 2.2);
+    postR.translate(15, 1.6 + 1.6, 5.5);
+    pushPart(postR);
+    const bridgeBar = new THREE.BoxGeometry(13.2, 0.9, 2.2);
+    bridgeBar.translate(9.5, 1.6 + 3.2 - 0.45, 5.5);
+    pushPart(bridgeBar);
+
+    // Precision pyramids (sharp tip convergence)
+    const cone1 = new THREE.ConeGeometry(2.0, 3.4, 4);
+    cone1.translate(6, 1.6 + 1.7, 0.2);
+    pushPart(cone1);
+    const cone2 = new THREE.ConeGeometry(1.4, 3.4, 4);
+    cone2.translate(12, 1.6 + 1.7, 0.2);
+    pushPart(cone2);
+
+    const merged = mergeGeometries(parts, false)!;
+    return { ...normalizeGeometry(merged), name: 'Placa Calibração Exposição' };
   }
 
   if (kind === 'overhang-arch') {
@@ -646,4 +692,85 @@ export function exportPlateToSTL(plate: Plate): void {
   a.download = `${plate.name.replace(/\s+/g, '_').toLowerCase()}_suportado.stl`;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+/**
+ * Exports a single selected model + ONLY its own supports, trunks, braces, and raft
+ * centered cleanly at X=0, Y=0 (Z-up) as a ready-to-share Pre-Supported STL!
+ */
+export function exportSingleModelPreSupportedSTL(plate: Plate, modelId: string): boolean {
+  const m = plate.models.find((item) => item.id === modelId);
+  if (!m) return false;
+  const baseGeo = getGeometry(m.geometryId);
+  if (!baseGeo) return false;
+
+  const group = new THREE.Group();
+  const zUpMat = new THREE.Matrix4().makeRotationX(Math.PI / 2);
+  const offsetX = -m.position[0];
+  const offsetZ = -m.position[2];
+
+  const g = baseGeo.clone();
+  const modelMat = new THREE.Matrix4().compose(
+    new THREE.Vector3(0, m.position[1], 0),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(...m.rotation)),
+    new THREE.Vector3(...m.scale)
+  );
+  g.applyMatrix4(modelMat);
+  g.applyMatrix4(zUpMat);
+  group.add(new THREE.Mesh(g));
+
+  const modSupports = plate.supports
+    .filter((s) => s.modelId === modelId)
+    .map((s) => ({
+      ...s,
+      contactPoint: [s.contactPoint[0] + offsetX, s.contactPoint[1], s.contactPoint[2] + offsetZ] as Vec3,
+      tipEndPoint: [s.tipEndPoint[0] + offsetX, s.tipEndPoint[1], s.tipEndPoint[2] + offsetZ] as Vec3,
+      miniAnchorPoint: s.miniAnchorPoint
+        ? ([s.miniAnchorPoint[0] + offsetX, s.miniAnchorPoint[1], s.miniAnchorPoint[2] + offsetZ] as Vec3)
+        : undefined,
+    }));
+  const modSupportIds = new Set(modSupports.map((s) => s.id));
+  const modTrunks = plate.trunks
+    .filter((t) => t.supportIds.some((sid) => modSupportIds.has(sid)))
+    .map((t) => ({
+      ...t,
+      basePoint: [t.basePoint[0] + offsetX, t.basePoint[1], t.basePoint[2] + offsetZ] as Vec3,
+      topPoint: [t.topPoint[0] + offsetX, t.topPoint[1], t.topPoint[2] + offsetZ] as Vec3,
+    }));
+  const modTrunkIds = new Set(modTrunks.map((t) => t.id));
+  const modBraces = plate.braces
+    .filter((b) => modTrunkIds.has(b.trunkAId) && modTrunkIds.has(b.trunkBId))
+    .map((b) => ({
+      ...b,
+      start: [b.start[0] + offsetX, b.start[1], b.start[2] + offsetZ] as Vec3,
+      end: [b.end[0] + offsetX, b.end[1], b.end[2] + offsetZ] as Vec3,
+    }));
+
+  const suppGeo = buildSupportsMergedGeometry(
+    modSupports,
+    modTrunks,
+    modBraces,
+    plate.unifiedRaft,
+    plate.raftThicknessMm
+  );
+  if (suppGeo) {
+    suppGeo.applyMatrix4(zUpMat);
+    group.add(new THREE.Mesh(suppGeo));
+  }
+
+  const exporter = new STLExporter();
+  const result = exporter.parse(group, { binary: true }) as DataView;
+  const blob = new Blob([result.buffer as ArrayBuffer], { type: 'application/octet-stream' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  const safeName = m.name.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]+/g, '_').toLowerCase();
+  a.download = `${safeName}_pre_suportado.stl`;
+  a.click();
+  URL.revokeObjectURL(url);
+
+  // Dispose temporary cloned geometries
+  g.dispose();
+  suppGeo?.dispose();
+  return true;
 }

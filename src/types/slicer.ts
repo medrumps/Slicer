@@ -208,6 +208,12 @@ export interface HollowConfig {
   savingsPercent: number;
 }
 
+export interface SupportBlockerZone {
+  id: string;
+  localCenter: Vec3;
+  radiusMm: number;
+}
+
 export interface ModelInstance {
   id: string;
   name: string;
@@ -224,6 +230,7 @@ export interface ModelInstance {
   color: string;
   hollow: HollowConfig;
   drainHoles: DrainHole[];
+  blockedZones?: SupportBlockerZone[];
 }
 
 export interface SupportStrut {
@@ -321,6 +328,7 @@ export type ActiveTool =
   | 'add-hole'
   | 'paint-split'
   | 'measure'
-  | 'lay-flat';
+  | 'lay-flat'
+  | 'block-support';
 
 export type ViewMode = 'single' | 'overview';

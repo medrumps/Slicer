@@ -5,6 +5,7 @@ import {
   computeRotatedVerticalBounds,
   getGeometry,
 } from './geometryUtils';
+import { buildGooFile } from './gooExporter';
 import {
   buildCTBFileBuffer,
   CTBSlicedLayer,
@@ -804,5 +805,69 @@ export async function slicePlateToCTB(
     layerCount,
     sliceVolumeMl,
     sizeBytes: buffer.byteLength,
+  };
+}
+
+export async function slicePlateToGOO(
+  plate: Plate,
+  printer: PrinterProfile,
+  settings: PrintSettings,
+  estimatedTimeSec: number,
+  estimatedCost: number,
+  onProgress?: (percent: number, layerIndex: number, totalLayers: number) => void
+): Promise<{ blob: Blob; layerCount: number; sliceVolumeMl: number; sizeBytes: number }> {
+  const width = printer.resX;
+  const height = printer.resY;
+  const aa = settings.antiAliasingLevel ?? 1;
+
+  const gpu = createGpuLayerRenderer(plate, printer, width, height, false);
+  const layerCount = Math.max(1, Math.ceil(gpu.maxHeightMm / Math.max(0.01, settings.layerHeightMm)));
+  const pxMm = ((printer.widthMm / width) + (printer.depthMm / height)) * 0.5;
+  const elephantRadiusPx = Math.round(
+    Math.max(0, settings.elephantFootCompMm ?? 0) / Math.max(0.005, pxMm)
+  );
+
+  const layers: Uint8Array[] = [];
+  let totalLitPixels = 0;
+
+  try {
+    for (let i = 0; i < layerCount; i++) {
+      const zHeightMm = (i + 0.5) * settings.layerHeightMm;
+      let mask = gpu.renderSliceMask(zHeightMm, aa);
+      if (elephantRadiusPx > 0 && i < settings.bottomLayers) {
+        mask = erodeMaskByPixels(mask, width, height, elephantRadiusPx);
+      }
+      for (let p = 0; p < mask.length; p++) {
+        if (mask[p] > 0) totalLitPixels++;
+      }
+      layers.push(new Uint8Array(mask));
+      if (i % 6 === 0 || i === layerCount - 1) {
+        onProgress?.(Math.round(((i + 1) / layerCount) * 100), i + 1, layerCount);
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    }
+  } finally {
+    gpu.dispose();
+  }
+
+  const pixelAreaMm2 = (printer.widthMm / width) * (printer.depthMm / height);
+  const sliceVolumeMl = (totalLitPixels * pixelAreaMm2 * settings.layerHeightMm) / 1000;
+
+  const blob = buildGooFile({
+    printer,
+    settings,
+    layers,
+    resX: width,
+    resY: height,
+    estimatedTimeSec,
+    volumeMl: sliceVolumeMl,
+    resinCost: estimatedCost,
+  });
+
+  return {
+    blob,
+    layerCount,
+    sliceVolumeMl,
+    sizeBytes: blob.size,
   };
 }

@@ -13,8 +13,19 @@ import {
   Receipt,
   ImageDown,
   FileText,
+  FlaskConical,
+  Plus,
+  Trash2,
 } from 'lucide-react';
 import { downloadQuoteCardPNG, openPrintableQuotePDF } from '../../engine/quoteExporter';
+import {
+  loadPrintLogs,
+  loadResinBottles,
+  PrintLogEntry,
+  ResinBottle,
+  savePrintLogs,
+  saveResinBottles,
+} from '../../engine/resinInventory';
 import {
   calculatePricing,
   DEFAULT_PRICING_CONFIG,
@@ -60,6 +71,72 @@ export const CostsTab: React.FC<CostsTabProps> = ({
   });
   const [projectTitle, setProjectTitle] = useState<string>('Peça 3D em Resina');
   const [includeInternalPdf, setIncludeInternalPdf] = useState<boolean>(false);
+
+  // Resin Inventory (Bottles) & Print Log
+  const [bottles, setBottles] = useState<ResinBottle[]>(() => loadResinBottles());
+  const [activeBottleId, setActiveBottleId] = useState<string>(() => loadResinBottles()[0]?.id ?? '');
+  const [newBottleName, setNewBottleName] = useState<string>('');
+  const [newBottleCap, setNewBottleCap] = useState<number>(1000);
+  const [printLogs, setPrintLogs] = useState<PrintLogEntry[]>(() => loadPrintLogs());
+
+  const activeBottle = bottles.find((b) => b.id === activeBottleId) ?? bottles[0];
+
+  const handleAddBottle = () => {
+    const trimmed = newBottleName.trim();
+    if (!trimmed) return;
+    const cap = Math.max(50, Number(newBottleCap) || 1000);
+    const created: ResinBottle = {
+      id: `bottle-${Date.now()}`,
+      name: trimmed,
+      capacityMl: cap,
+      remainingMl: cap,
+      pricePerLiter: result.effectiveResinPricePerLiter,
+    };
+    const next = [...bottles, created];
+    setBottles(next);
+    setActiveBottleId(created.id);
+    setNewBottleName('');
+    saveResinBottles(next);
+  };
+
+  const handleRegisterPrint = () => {
+    if (!activeBottle) return;
+    const usedMl = Math.max(0.1, Number(volumeMl.toFixed(1)));
+    const nextBottles = bottles.map((b) =>
+      b.id === activeBottle.id
+        ? { ...b, remainingMl: Math.max(0, Number((b.remainingMl - usedMl).toFixed(1))) }
+        : b
+    );
+    const entry: PrintLogEntry = {
+      id: `log-${Date.now()}`,
+      dateIso: new Date().toISOString(),
+      projectTitle: projectTitle.trim() || getScopeLabel(),
+      bottleName: activeBottle.name,
+      volumeMl: usedMl,
+      durationSec: printTimeSec,
+      salePrice: result.salePrice,
+      status: 'ok',
+    };
+    const nextLogs = [entry, ...printLogs].slice(0, 60);
+    setBottles(nextBottles);
+    setPrintLogs(nextLogs);
+    saveResinBottles(nextBottles);
+    savePrintLogs(nextLogs);
+  };
+
+  const handleToggleLogStatus = (logId: string) => {
+    const nextLogs = printLogs.map((l) =>
+      l.id === logId ? { ...l, status: l.status === 'ok' ? ('fail' as const) : ('ok' as const) } : l
+    );
+    setPrintLogs(nextLogs);
+    savePrintLogs(nextLogs);
+  };
+
+  const handleDeleteLog = (logId: string) => {
+    const nextLogs = printLogs.filter((l) => l.id !== logId);
+    setPrintLogs(nextLogs);
+    savePrintLogs(nextLogs);
+  };
 
   const handleStudioNameChange = (val: string) => {
     setStudioName(val);
@@ -606,6 +683,159 @@ export const CostsTab: React.FC<CostsTabProps> = ({
         <div className="flex justify-between text-[11px] pt-1 border-t border-slate-800/80 text-amber-200">
           <span>Valor adicionado por hora:</span>
           <span className="font-mono font-bold">{formatBRL(result.roiPerHour)}/h</span>
+        </div>
+      </CollapsibleSection>
+
+      {/* 6. Estoque de Resina (Garrafas mL) & Diário de Impressões */}
+      <CollapsibleSection
+        title="Estoque de Resina & Diário"
+        icon={<FlaskConical className="w-3.5 h-3.5" />}
+        badge={activeBottle ? `${Math.round(activeBottle.remainingMl)} mL` : '0 mL'}
+        defaultOpen={false}
+        accent="emerald"
+      >
+        <div className="space-y-2.5 text-[11px]">
+          {/* Active bottle selector & remaining level bar */}
+          {activeBottle && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-1.5">
+                <select
+                  value={activeBottle.id}
+                  onChange={(e) => setActiveBottleId(e.target.value)}
+                  className="flex-1 px-2 py-1 rounded bg-slate-950 border border-slate-700 text-[11px] text-slate-100"
+                >
+                  {bottles.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name} ({b.remainingMl.toFixed(0)}/{b.capacityMl} mL)
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = bottles.map((b) =>
+                      b.id === activeBottle.id ? { ...b, remainingMl: b.capacityMl } : b
+                    );
+                    setBottles(next);
+                    saveResinBottles(next);
+                  }}
+                  title="Repor garrafa para 100%"
+                  className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300 cursor-pointer"
+                >
+                  Repor
+                </button>
+              </div>
+              <div className="w-full h-2 rounded-full bg-slate-900 overflow-hidden border border-slate-800">
+                <div
+                  className={`h-full transition-all ${
+                    activeBottle.remainingMl < 150 ? 'bg-rose-500' : 'bg-emerald-400'
+                  }`}
+                  style={{
+                    width: `${Math.max(
+                      0,
+                      Math.min(100, (activeBottle.remainingMl / Math.max(1, activeBottle.capacityMl)) * 100)
+                    )}%`,
+                  }}
+                />
+              </div>
+              <div className="flex justify-between text-[10px] text-slate-400">
+                <span>
+                  Restante:{' '}
+                  <strong
+                    className={
+                      activeBottle.remainingMl < 150 ? 'text-rose-400' : 'text-emerald-300'
+                    }
+                  >
+                    {activeBottle.remainingMl.toFixed(1)} mL
+                  </strong>{' '}
+                  / {activeBottle.capacityMl} mL
+                </span>
+                {activeBottle.remainingMl < volumeMl && (
+                  <span className="text-rose-400 font-semibold">⚠ Insuficiente p/ peça!</span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={handleRegisterPrint}
+                className="w-full py-1.5 px-2.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-200 font-semibold text-[11px] cursor-pointer transition"
+              >
+                Registrar Impressão (-{volumeMl.toFixed(1)} mL da Garrafa)
+              </button>
+            </div>
+          )}
+
+          {/* Add new bottle */}
+          <div className="pt-2 border-t border-slate-800/80 flex gap-1">
+            <input
+              type="text"
+              value={newBottleName}
+              onChange={(e) => setNewBottleName(e.target.value)}
+              placeholder="Nova garrafa (ex: Elegoo Cinza)"
+              className="flex-1 min-w-0 px-2 py-1 rounded bg-slate-950 border border-slate-800 text-[10px] text-slate-200"
+            />
+            <input
+              type="number"
+              min={50}
+              step={100}
+              value={newBottleCap}
+              onChange={(e) => setNewBottleCap(Number(e.target.value))}
+              className="w-14 px-1.5 py-1 rounded bg-slate-950 border border-slate-800 text-[10px] font-mono text-slate-200 text-right"
+              title="Capacidade da garrafa (mL)"
+            />
+            <button
+              type="button"
+              onClick={handleAddBottle}
+              title="Adicionar garrafa ao estoque"
+              className="px-2 py-1 rounded bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* Print Log History */}
+          {printLogs.length > 0 && (
+            <div className="pt-2 border-t border-slate-800/80 space-y-1 max-h-36 overflow-y-auto pr-0.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                Diário de Impressões ({printLogs.length})
+              </div>
+              {printLogs.map((log) => (
+                <div
+                  key={log.id}
+                  className="flex items-center justify-between gap-1.5 px-2 py-1 rounded bg-slate-950/70 border border-slate-800 text-[10px]"
+                >
+                  <div className="min-w-0">
+                    <div className="font-medium text-slate-200 truncate">{log.projectTitle}</div>
+                    <div className="text-slate-500">
+                      {new Date(log.dateIso).toLocaleDateString('pt-BR')} • {log.volumeMl} mL •{' '}
+                      {formatBRL(log.salePrice)}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleLogStatus(log.id)}
+                      title="Alternar Sucesso / Falha"
+                      className={`px-1.5 py-0.5 rounded font-bold cursor-pointer ${
+                        log.status === 'ok'
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'bg-rose-500/20 text-rose-300'
+                      }`}
+                    >
+                      {log.status === 'ok' ? 'OK' : 'Falha'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteLog(log.id)}
+                      title="Remover registro"
+                      className="p-0.5 text-slate-500 hover:text-rose-400 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </CollapsibleSection>
 

@@ -152,6 +152,28 @@ export function buildPlateStageGroup(
     modelMeshes.set(m.id, mesh);
     pickableModels.push(mesh);
 
+    // Render user-painted Support Blocker ("No-Support") zones as translucent rose spheres
+    if (m.blockedZones && m.blockedZones.length > 0) {
+      mesh.updateMatrixWorld(true);
+      const blockerMat = new THREE.MeshBasicMaterial({
+        color: '#f43f5e',
+        transparent: true,
+        opacity: 0.36,
+        depthWrite: false,
+      });
+      const avgScale = (Math.abs(m.scale[0]) + Math.abs(m.scale[1]) + Math.abs(m.scale[2])) / 3;
+      for (const bz of m.blockedZones) {
+        const wPos = new THREE.Vector3(...bz.localCenter).applyMatrix4(mesh.matrixWorld);
+        const bzMesh = new THREE.Mesh(
+          new THREE.SphereGeometry(Math.max(1.5, bz.radiusMm * avgScale), 12, 10),
+          blockerMat
+        );
+        bzMesh.position.copy(wPos);
+        bzMesh.renderOrder = 3;
+        group.add(bzMesh);
+      }
+    }
+
     // GPU Stencil pass for solid cross-section cap when horizontal Z-cutaway is active
     if (clippingPlane && !xrayMode) {
       const baseStencilMatProps = {

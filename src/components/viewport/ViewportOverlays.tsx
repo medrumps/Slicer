@@ -338,6 +338,11 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
       )}
 
       {/* Center Mode Banner */}
+      {!assemblyPreview && activeTool === 'block-support' && (
+        <div className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-full bg-rose-500/25 border border-rose-400/60 text-rose-100 text-xs font-medium backdrop-blur">
+          Clique para marcar Zona Proibida (sem suportes) • Shift+Clique na peça para limpar zonas
+        </div>
+      )}
       {!assemblyPreview && activeTool === 'lay-flat' && (
         <div className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-full bg-amber-500/25 border border-amber-400/60 text-amber-100 text-xs font-medium backdrop-blur">
           Clique na face plana da peça que você deseja apoiar reta na mesa (Y = 0)

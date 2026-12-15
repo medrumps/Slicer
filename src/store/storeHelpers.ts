@@ -407,7 +407,9 @@ export interface SlicerState {
   setSelectedModelsUniformScale: (scaleVal: number) => void;
   scaleAssemblyToHeight: (targetHeightMm: number) => void;
   importFiles: (files: FileList | File[]) => Promise<void>;
-  addDemoModel: (kind: 'miniature-bust' | 'overhang-arch' | 'calibration-cube') => void;
+  addDemoModel: (
+    kind: 'miniature-bust' | 'overhang-arch' | 'calibration-cube' | 'resin-calibration'
+  ) => void;
   updateModelTransform: (
     modelId: string,
     patch: Partial<Pick<ModelInstance, 'position' | 'rotation' | 'scale'>>
@@ -427,6 +429,8 @@ export interface SlicerState {
   layModelFlatOnFace: (modelId: string, worldNormal: Vec3) => void;
   mirrorSelectedModel: (axis: 'x' | 'y' | 'z') => void;
   fillActivePlateWithSelected: () => void;
+  addSupportBlockerZone: (modelId: string, localCenter: Vec3, radiusMm?: number) => void;
+  clearSupportBlockerZones: (modelId: string) => void;
   addMeasurePoint: (pt: Vec3) => void;
   clearMeasurePoints: () => void;
 

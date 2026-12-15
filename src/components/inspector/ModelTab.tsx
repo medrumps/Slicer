@@ -12,7 +12,9 @@ import {
   Paintbrush,
   FlipHorizontal2,
   LayoutGrid,
+  Download,
 } from 'lucide-react';
+import { exportSingleModelPreSupportedSTL } from '../../engine/geometryUtils';
 import { useSlicerStore } from '../../store/useSlicerStore';
 import { computeModelWorldBounds } from '../../engine/nestingEngine';
 import { computeAssemblyStats } from '../../engine/assemblyEngine';
@@ -326,6 +328,19 @@ export const ModelTab: React.FC<ModelTabProps> = ({ selectedModel, totalModelCou
               className="w-full py-1.5 px-2 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 font-semibold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition"
             >
               <LayoutGrid className="w-3.5 h-3.5" /> Encher Placa com esta Peça (1 Clique)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const activePlate = plates.find((p) => p.id === activePlateId);
+                if (activePlate && selectedModel) {
+                  exportSingleModelPreSupportedSTL(activePlate, selectedModel.id);
+                }
+              }}
+              title="Exporta apenas a peça selecionada + seus suportes + raft centralizados em um único .STL pronto para compartilhar"
+              className="w-full py-1.5 px-2 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-200 font-semibold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition"
+            >
+              <Download className="w-3.5 h-3.5" /> Exportar STL Pré-Suportado (Peça + Suportes)
             </button>
           </div>
 

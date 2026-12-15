@@ -24,6 +24,7 @@ import {
   PreviewSliceResult,
   slicePlateForPreview,
   slicePlateToCTB,
+  slicePlateToGOO,
 } from '../engine/gpuSlicer';
 import { downloadCTBFile, shouldSwapCtbPortraitLcd } from '../engine/ctbExporter';
 import {
@@ -217,6 +218,41 @@ export const SlicePreviewModal: React.FC<Props> = ({ open, onClose }) => {
       setStatusMessage(msg);
     } catch (err) {
       setLastExportInfo(err instanceof Error ? err.message : 'Erro ao gerar .ctb');
+    } finally {
+      setExportingCtb(false);
+    }
+  };
+
+  const handleExportGOO = async () => {
+    if (!activePlate || !metrics || exportingCtb) return;
+    setExportingCtb(true);
+    setExportLabel(`${activePlate.name} (.goo Elegoo)`);
+    setExportProgress({ pct: 0, cur: 0, total: metrics.layerCount });
+    setLastExportInfo(null);
+
+    try {
+      const res = await slicePlateToGOO(
+        activePlate,
+        printer,
+        printSettings,
+        metrics.estimatedTimeSec,
+        metrics.estimatedCost,
+        (pct, cur, total) => setExportProgress({ pct, cur, total })
+      );
+
+      const url = URL.createObjectURL(res.blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${activePlate.name.replace(/\s+/g, '_').toLowerCase()}.goo`;
+      a.click();
+      URL.revokeObjectURL(url);
+
+      const mb = (res.sizeBytes / (1024 * 1024)).toFixed(2);
+      const msg = `${activePlate.name}.goo exportado (${printer.resX}×${printer.resY} • ${res.layerCount} camadas • ${mb} MB • Elegoo GOO v3)`;
+      setLastExportInfo(msg);
+      setStatusMessage(msg);
+    } catch (err) {
+      setLastExportInfo(err instanceof Error ? err.message : 'Erro ao gerar .goo');
     } finally {
       setExportingCtb(false);
     }
@@ -797,6 +833,20 @@ export const SlicePreviewModal: React.FC<Props> = ({ open, onClose }) => {
                   : exportingCtb
                   ? 'Exportando .ctb...'
                   : `Exportar .ctb (${activePlate.name})`}
+              </button>
+
+              <button
+                onClick={handleExportGOO}
+                disabled={
+                  slicingPreview ||
+                  exportingCtb ||
+                  (activeViolations.length > 0 && !ignoreBoundsWarning)
+                }
+                title="Exporta no formato aberto oficial Elegoo .goo v3.0 (Saturn 3/4, Mars 4/5, Jupiter SE)"
+                className="w-full py-2 px-4 rounded-xl bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/50 disabled:opacity-40 text-violet-100 font-semibold text-xs flex items-center justify-center gap-2 transition cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {exportingCtb ? 'Exportando...' : `Exportar .goo — Elegoo (${activePlate.name})`}
               </button>
 
               {plates.filter((p) => p.models.length > 0).length > 1 && (

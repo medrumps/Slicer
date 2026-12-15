@@ -370,6 +370,24 @@ export const Viewport3D: React.FC = () => {
         return;
       }
 
+      if (state.activeTool === 'block-support') {
+        const clipY = clipYRef.current;
+        const hits = raycaster
+          .intersectObjects(pickablesRef.current.models, false)
+          .filter((h) => clipY === null || h.point.y <= clipY + 0.05);
+        if (hits.length > 0) {
+          const hit = hits[0];
+          const modelId = hit.object.userData.modelId as string;
+          if (e.shiftKey) {
+            state.clearSupportBlockerZones(modelId);
+          } else {
+            const localPt = hit.object.worldToLocal(hit.point.clone());
+            state.addSupportBlockerZone(modelId, [localPt.x, localPt.y, localPt.z], 5.5);
+          }
+        }
+        return;
+      }
+
       if (state.activeTool === 'lay-flat') {
         const clipY = clipYRef.current;
         const hits = raycaster

@@ -237,6 +237,7 @@ export function generateSmartSupportsForPlate(
     bvh: MeshBVH;
     outerShellBvh?: MeshBVH;
     worldHoleCenters: { pos: THREE.Vector3; radius: number }[];
+    worldBlockedZones: { pos: THREE.Vector3; radius: number }[];
   }[] = [];
 
   for (const m of models) {
@@ -266,7 +267,24 @@ export function generateSmartSupportsForPlate(
       }
     }
 
-    worldMeshes.push({ model: m, ...built, outerShellBvh, worldHoleCenters });
+    const worldBlockedZones: { pos: THREE.Vector3; radius: number }[] = [];
+    if (m.blockedZones && m.blockedZones.length > 0) {
+      const matB = new THREE.Matrix4().compose(
+        new THREE.Vector3(...m.position),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(...m.rotation)),
+        new THREE.Vector3(...m.scale)
+      );
+      const avgScaleB =
+        (Math.abs(m.scale[0]) + Math.abs(m.scale[1]) + Math.abs(m.scale[2])) / 3;
+      for (const bz of m.blockedZones) {
+        worldBlockedZones.push({
+          pos: new THREE.Vector3(...bz.localCenter).applyMatrix4(matB),
+          radius: bz.radiusMm * avgScaleB,
+        });
+      }
+    }
+
+    worldMeshes.push({ model: m, ...built, outerShellBvh, worldHoleCenters, worldBlockedZones });
   }
 
   const allBvhs = worldMeshes.map((w) => w.bvh);
@@ -497,6 +515,25 @@ export function generateSmartSupportsForPlate(
             loadClass: islandLoad,
             priority: 1000 - isl.point.y, // Highest priority!
           });
+        }
+      }
+    }
+  }
+
+  // Filter out any candidate points inside user-painted No-Support (Blocker) zones
+  const blockedMap = new Map<string, { pos: THREE.Vector3; radius: number }[]>();
+  for (const w of worldMeshes) {
+    if (w.worldBlockedZones.length > 0) blockedMap.set(w.model.id, w.worldBlockedZones);
+  }
+  if (blockedMap.size > 0) {
+    for (let i = rawCandidates.length - 1; i >= 0; i--) {
+      const c = rawCandidates[i];
+      const zones = blockedMap.get(c.modelId);
+      if (!zones) continue;
+      for (const z of zones) {
+        if (c.point.distanceTo(z.pos) <= z.radius) {
+          rawCandidates.splice(i, 1);
+          break;
         }
       }
     }

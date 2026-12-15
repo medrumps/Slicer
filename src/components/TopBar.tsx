@@ -257,6 +257,15 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenSlice, onOpenTutorial }) =
               >
                 Cubo Calibração 10mm (1 mL)
               </button>
+              <button
+                onClick={() => {
+                  addDemoModel('resin-calibration');
+                  setDemoMenuOpen(false);
+                }}
+                className="w-full text-left px-3 py-1.5 text-xs text-emerald-300 hover:bg-slate-700/70 cursor-pointer border-t border-slate-700/60"
+              >
+                Placa Calibração de Resina (40×24mm)
+              </button>
             </div>
           )}
         </div>
