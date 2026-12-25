@@ -13,6 +13,7 @@ import {
 } from './viewport/buildPlateStage';
 import { buildAssemblyStage } from './viewport/buildAssemblyStage';
 import { ViewportOverlays } from './viewport/ViewportOverlays';
+import { CameraSnapFace, ViewCubeGizmo } from './viewport/ViewCubeGizmo';
 
 export const Viewport3D: React.FC = () => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -53,6 +54,9 @@ export const Viewport3D: React.FC = () => {
   const hideUnderPlateRef = useRef<THREE.Object3D[]>([]);
   const clipStencilsRef = useRef<THREE.Object3D[]>([]);
   const clipCapsRef = useRef<THREE.Object3D[]>([]);
+  const viewCubeRef = useRef<HTMLDivElement | null>(null);
+  const orbitTargetGoalRef = useRef<THREE.Vector3 | null>(null);
+  const cameraPosGoalRef = useRef<THREE.Vector3 | null>(null);
   const pickablesRef = useRef<{
     models: THREE.Object3D[];
     supports: THREE.Object3D[];
@@ -126,6 +130,10 @@ export const Viewport3D: React.FC = () => {
     orbit.dampingFactor = 0.08;
     orbit.target.set(0, 22, 0);
     orbit.update();
+    orbit.addEventListener('start', () => {
+      // Cancel any ViewCube snap animation immediately if the user grabs the mouse
+      cameraPosGoalRef.current = null;
+    });
     orbitRef.current = orbit;
 
     const transform = new TransformControls(camera, renderer.domElement);
@@ -477,6 +485,21 @@ export const Viewport3D: React.FC = () => {
         return;
       }
 
+      // ZBrush-style Local Orbit Pivot: every left-click on a model or support sets the mouse orbit pivot
+      // smoothly to that exact 3D point so you can inspect tiny details without losing focus!
+      if (!state.assemblyPreview) {
+        const pivotHits = raycaster
+          .intersectObjects(
+            [...pickablesRef.current.models, ...pickablesRef.current.supports],
+            false
+          )
+          .filter(isHitVisible);
+        if (pivotHits.length > 0) {
+          cameraPosGoalRef.current = null;
+          orbitTargetGoalRef.current = pivotHits[0].point.clone();
+        }
+      }
+
       if (state.activeTool === 'block-support') {
         const hits = raycaster
           .intersectObjects(pickablesRef.current.models, false)
@@ -633,7 +656,31 @@ export const Viewport3D: React.FC = () => {
     let lastShowPlate: boolean | null = null;
     const animate = () => {
       animId = requestAnimationFrame(animate);
+
+      // Smoothly interpolate orbit target (ZBrush click-pivot or ViewCube center-lock)
+      if (orbitTargetGoalRef.current) {
+        orbit.target.lerp(orbitTargetGoalRef.current, 0.22);
+        if (orbit.target.distanceToSquared(orbitTargetGoalRef.current) < 0.0025) {
+          orbit.target.copy(orbitTargetGoalRef.current);
+          orbitTargetGoalRef.current = null;
+        }
+      }
+      if (cameraPosGoalRef.current) {
+        camera.position.lerp(cameraPosGoalRef.current, 0.22);
+        if (camera.position.distanceToSquared(cameraPosGoalRef.current) < 0.01) {
+          camera.position.copy(cameraPosGoalRef.current);
+          cameraPosGoalRef.current = null;
+        }
+      }
+
       orbit.update();
+
+      // Sync ChiTuBox-style 3D ViewCube CSS matrix directly in RAF (0.005ms, zero React re-renders!)
+      const cubeEl = viewCubeRef.current;
+      if (cubeEl) {
+        const e = camera.matrixWorldInverse.elements;
+        cubeEl.style.transform = `matrix3d(${e[0]},${-e[1]},${e[2]},0,${-e[4]},${e[5]},${-e[6]},0,${e[8]},${-e[9]},${e[10]},0,0,0,0,1)`;
+      }
 
       // Auto-hide build plate floor, grid & raft when looking from below (cached flat array, zero traverse!)
       const showPlateFromAbove = camera.position.y >= 1.0;
@@ -1075,6 +1122,65 @@ export const Viewport3D: React.FC = () => {
     plates.flatMap((p) => p.models).find((m) => m.id === selectedModelId) ??
     null;
 
+  // Computes the 3D center & comfortable framing distance of the selected piece (or active plate area)
+  // so the ViewCube Gizmo ALWAYS stays locked to the center of the piece!
+  const getPieceCenterAndDist = (): { center: THREE.Vector3; dist: number } => {
+    const box = new THREE.Box3();
+    const selMesh = selectedModelId ? activeModelMeshesRef.current.get(selectedModelId) : undefined;
+    if (selMesh) {
+      box.setFromObject(selMesh);
+    } else if (activeModelMeshesRef.current.size > 0) {
+      activeModelMeshesRef.current.forEach((m) => box.expandByObject(m));
+    }
+    if (!box.isEmpty()) {
+      const center = new THREE.Vector3();
+      const size = new THREE.Vector3();
+      box.getCenter(center);
+      box.getSize(size);
+      const radius = Math.max(12, size.length() * 0.5);
+      return { center, dist: Math.max(45, radius * 2.55) };
+    }
+    return { center: new THREE.Vector3(0, 20, 0), dist: 140 };
+  };
+
+  const handleSnapFace = (face: CameraSnapFace) => {
+    const cam = cameraRef.current;
+    const orbit = orbitRef.current;
+    if (!cam || !orbit) return;
+    const { center, dist } = getPieceCenterAndDist();
+    const dir = new THREE.Vector3();
+    if (face === 'front') dir.set(0, 0, 1);
+    else if (face === 'back') dir.set(0, 0, -1);
+    else if (face === 'right') dir.set(1, 0, 0);
+    else if (face === 'left') dir.set(-1, 0, 0);
+    else if (face === 'top') dir.set(0, 1, 0.001);
+    else if (face === 'bottom') dir.set(0, -1, 0.001);
+    else dir.set(0.68, 0.56, 0.78); // 'iso' 3/4 view
+    dir.normalize();
+    orbitTargetGoalRef.current = center;
+    cameraPosGoalRef.current = center.clone().addScaledVector(dir, dist);
+  };
+
+  const handleDragOrbitCenter = (dx: number, dy: number) => {
+    const cam = cameraRef.current;
+    const orbit = orbitRef.current;
+    if (!cam || !orbit) return;
+    const { center } = getPieceCenterAndDist();
+    // Lock ViewCube drag strictly around the piece center!
+    orbitTargetGoalRef.current = null;
+    cameraPosGoalRef.current = null;
+    orbit.target.copy(center);
+
+    const offset = cam.position.clone().sub(center);
+    const spherical = new THREE.Spherical().setFromVector3(offset);
+    spherical.theta -= dx * 0.012;
+    spherical.phi = Math.max(0.05, Math.min(Math.PI - 0.05, spherical.phi - dy * 0.012));
+    offset.setFromSpherical(spherical);
+    cam.position.copy(center).add(offset);
+    cam.lookAt(center);
+    orbit.update();
+  };
+
   return (
     <div
       className="relative flex-1 h-full overflow-hidden bg-[#0c0f16]"
@@ -1088,6 +1194,7 @@ export const Viewport3D: React.FC = () => {
         className={`w-full h-full ${
           activeTool === 'add-support' ||
           activeTool === 'add-micro-support' ||
+          activeTool === 'add-branch' ||
           activeTool === 'delete-support' ||
           activeTool === 'add-hole' ||
           activeTool === 'paint-split' ||
@@ -1096,6 +1203,13 @@ export const Viewport3D: React.FC = () => {
             : ''
         }`}
       />
+      {!assemblyPreview && (
+        <ViewCubeGizmo
+          cubeRef={viewCubeRef}
+          onSnapFace={handleSnapFace}
+          onDragOrbitCenter={handleDragOrbitCenter}
+        />
+      )}
       <ViewportOverlays
         selectionMode={selectionMode}
         selectedModel={selectedModel}
