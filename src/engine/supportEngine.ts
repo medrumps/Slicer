@@ -198,9 +198,12 @@ function findEscapeTrunkForTip(
   const baseAngle = Math.atan2(normal.z, normal.x);
   const escapeY = Math.max(baseHeight + 1.2, tipEnd.y - 2.4);
 
+  // Symmetric angular search from `baseAngle` (0, +22.5°, -22.5°, +45°, -45°...)
+  // so escapes always hug the nearest outward/back silhouette instead of wrapping to the front!
+  const angleOffsets = [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8];
   for (const r of [2.2, 4.2, 6.5, 9.5, 12.5]) {
-    for (let k = 0; k < 16; k++) {
-      const rad = baseAngle + (k * Math.PI * 2) / 16;
+    for (const step of angleOffsets) {
+      const rad = baseAngle + (step * Math.PI * 2) / 16;
       const escapeTop = new THREE.Vector3(
         tipEnd.x + Math.cos(rad) * r,
         Math.max(baseHeight + 1.2, Math.min(escapeY, tipEnd.y - r * 0.65)),
@@ -951,7 +954,7 @@ export function generateSmartSupportsForPlate(
     emitSoloTip(soloTip);
   }
 
-  // 4. Cross-Bracing (Conexões Cruzadas entre troncos próximos, com folga anti-light-bleed)
+  // 4. Cross-Bracing (Treliça X estilo ChiTuBox: rígida nos pilares externos, com +0.65mm de folga da peça!)
   const braces: SupportBrace[] = [];
   if (settings.enableCrossBracing && trunks.length >= 2) {
     const paired = new Set<string>();
@@ -959,8 +962,11 @@ export function generateSmartSupportsForPlate(
       modelSizeScale.size > 0
         ? Array.from(modelSizeScale.values()).reduce((a, b) => a + b, 0) / modelSizeScale.size
         : 1.0;
-    const braceRadius = Math.max(0.2, (settings.braceDiameterMm / 2) * avgPlateSizeScale);
-    const minBraceTrunkHeight = avgPlateSizeScale < 0.72 ? 22.0 : 16.0;
+    const braceRadius = Math.max(0.18, (settings.braceDiameterMm / 2) * avgPlateSizeScale);
+    const minNeighborDist = Math.max(2.0, 3.6 * avgPlateSizeScale);
+    const maxNeighborDist = Math.max(8.5, settings.braceRadiusMm * (0.65 + 0.35 * avgPlateSizeScale));
+    const minBraceTrunkHeight = Math.max(8.5, 13.0 * avgPlateSizeScale);
+    const minSpanHeight = Math.max(4.5, 7.5 * avgPlateSizeScale);
     const braceClearance = braceRadius + 0.65;
 
     for (let i = 0; i < trunks.length; i++) {
@@ -970,26 +976,27 @@ export function generateSmartSupportsForPlate(
         if (i === j) continue;
         const b = trunks[j];
         const d = Math.hypot(a.basePoint[0] - b.basePoint[0], a.basePoint[2] - b.basePoint[2]);
-        if (d >= 4.5 && d <= settings.braceRadiusMm) {
+        if (d >= minNeighborDist && d <= maxNeighborDist) {
           neighbors.push({ idx: j, dist: d });
         }
       }
       neighbors.sort((u, v) => u.dist - v.dist);
 
-      // Clean structural bracing: connect each tall trunk (>16mm) to its 1 closest neighbor every ~16-22mm
-      for (const n of neighbors.slice(0, 1)) {
+      // Connect each pillar to up to 2 closest neighbors to form a rigid ChiTuBox-style X-lattice tower
+      for (const n of neighbors.slice(0, 2)) {
         const pairKey = i < n.idx ? `${i}-${n.idx}` : `${n.idx}-${i}`;
         if (paired.has(pairKey)) continue;
         paired.add(pairKey);
 
         const b = trunks[n.idx];
         const maxSharedH = Math.min(a.topPoint[1], b.topPoint[1]);
-        const minH = settings.baseHeightMm + 3.0;
-        if (maxSharedH < minBraceTrunkHeight || maxSharedH - minH < 10.0) continue;
+        const minH = settings.baseHeightMm + Math.max(1.8, 2.6 * avgPlateSizeScale);
+        if (maxSharedH < minBraceTrunkHeight || maxSharedH - minH < minSpanHeight) continue;
 
-        const tierHeight = Math.min(22, Math.max(13, n.dist * 1.45));
-        for (let y = minH; y + 8.0 <= maxSharedH; y += tierHeight) {
-          const yTop = Math.min(y + tierHeight * 0.72, maxSharedH - 1.5);
+        const tierHeight = Math.min(18, Math.max(5.5 * avgPlateSizeScale, n.dist * 1.3));
+        for (let y = minH; y + minSpanHeight * 0.75 <= maxSharedH; y += tierHeight) {
+          const yTop = Math.min(y + tierHeight * 0.78, maxSharedH - 1.0);
+          if (yTop - y < 2.2) continue;
 
           const pA1 = interpolateTrunk(a, y);
           const pB2 = interpolateTrunk(b, yTop);
