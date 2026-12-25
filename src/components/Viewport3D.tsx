@@ -37,9 +37,11 @@ export const Viewport3D: React.FC = () => {
   const overhangAngleDeg = useSlicerStore((s) => s.supportSettings.overhangAngleDeg);
 
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const orbitRef = useRef<OrbitControls | null>(null);
   const transformRef = useRef<TransformControls | null>(null);
   const contentGroupRef = useRef<THREE.Group | null>(null);
+  const hideUnderPlateRef = useRef<THREE.Object3D[]>([]);
   const pickablesRef = useRef<{
     models: THREE.Object3D[];
     supports: THREE.Object3D[];
@@ -74,15 +76,24 @@ export const Viewport3D: React.FC = () => {
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
       stencil: true,
-      preserveDrawingBuffer: true,
       powerPreference: 'high-performance',
     });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
     renderer.localClippingEnabled = true;
+    rendererRef.current = renderer;
     container.appendChild(renderer.domElement);
+
+    // On-demand crisp 3D snapshot hook for WhatsApp PNG / PDF Quote Exporter (zero per-frame overhead!)
+    (window as unknown as { __resinflowCaptureSnapshot?: () => string }).__resinflowCaptureSnapshot =
+      () => {
+        renderer.render(scene, camera);
+        return renderer.domElement.toDataURL('image/png');
+      };
 
     // Studio lighting
     scene.add(new THREE.HemisphereLight('#cbd5e1', '#1e293b', 0.9));
@@ -252,6 +263,13 @@ export const Viewport3D: React.FC = () => {
     };
 
     const onPointerMove = (e: PointerEvent) => {
+      // NEVER run hover raycasting while orbiting/panning the camera (eliminates rotation stutter!)
+      if (e.buttons !== 0 && !isPaintingStroke) {
+        ghostGroup.visible = false;
+        deleteRing.visible = false;
+        paintBrushSphere.visible = false;
+        return;
+      }
       const state = useSlicerStore.getState();
       if (
         state.viewMode !== 'single' ||
@@ -538,20 +556,18 @@ export const Viewport3D: React.FC = () => {
     ro.observe(container);
 
     let animId = 0;
+    let lastShowPlate: boolean | null = null;
     const animate = () => {
       animId = requestAnimationFrame(animate);
       orbit.update();
 
-      // Auto-hide build plate floor & grid when looking from below (low angles)
+      // Auto-hide build plate floor, grid & raft when looking from below (cached flat array, zero traverse!)
       const showPlateFromAbove = camera.position.y >= 1.0;
-      const cg = contentGroupRef.current;
-      if (cg) {
-        cg.traverse((obj) => {
-          const k = obj.userData?.kind;
-          if (k === 'plate-floor' || k === 'plate-grid' || k === 'support-raft') {
-            obj.visible = showPlateFromAbove;
-          }
-        });
+      if (showPlateFromAbove !== lastShowPlate) {
+        lastShowPlate = showPlateFromAbove;
+        for (const obj of hideUnderPlateRef.current) {
+          obj.visible = showPlateFromAbove;
+        }
       }
 
       renderer.render(scene, camera);
@@ -559,6 +575,8 @@ export const Viewport3D: React.FC = () => {
     animate();
 
     return () => {
+      delete (window as unknown as { __resinflowCaptureSnapshot?: () => string })
+        .__resinflowCaptureSnapshot;
       cancelAnimationFrame(animId);
       ro.disconnect();
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
@@ -662,6 +680,21 @@ export const Viewport3D: React.FC = () => {
     });
 
     pickablesRef.current = { models: allModels, supports: allSupports, floors: allFloors };
+
+    // Cache plate-floor / plate-grid / support-raft once per rebuild + refresh shadow map once
+    const underHideList: THREE.Object3D[] = [];
+    const camAbove = (cameraRef.current?.position.y ?? 10) >= 1.0;
+    content.traverse((obj) => {
+      const k = obj.userData?.kind;
+      if (k === 'plate-floor' || k === 'plate-grid' || k === 'support-raft') {
+        obj.visible = camAbove;
+        underHideList.push(obj);
+      }
+    });
+    hideUnderPlateRef.current = underHideList;
+    if (rendererRef.current) {
+      rendererRef.current.shadowMap.needsUpdate = true;
+    }
 
     // 3D Distance Ruler visual markers (A / B spheres + glowing cyan line)
     if (measurePoints.length > 0) {

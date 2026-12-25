@@ -479,38 +479,39 @@ export function generateSmartSupportsForPlate(
       }
     }
 
-    // Extract confirmed topological local Y-minima (filtering out tiny 0.1mm sculpted wall wrinkles!)
+    // Extract confirmed topological local Y-minima (scale-adaptive so tiny 3cm hair spikes & fingers are caught!)
     if (settings.protectIslands) {
       const topoIslands: { point: THREE.Vector3; normal: THREE.Vector3 }[] = [];
       const downDir = new THREE.Vector3(0, -1, 0);
+      const probeR = Math.max(0.16, 0.35 * sizeScale);
+      const clearDistThreshold = Math.max(0.65, 1.2 * sizeScale);
       const probeOffsets: [number, number][] = [
         [0, 0],
-        [0.35, 0],
-        [-0.35, 0],
-        [0, 0.35],
-        [0, -0.35],
+        [probeR, 0],
+        [-probeR, 0],
+        [0, probeR],
+        [0, -probeR],
       ];
 
       for (let vid = 0; vid < vPosX.length; vid++) {
         if (hasLowerNb[vid] !== 0) continue;
         if (vPosY[vid] < 0.45) continue;
-        if (vNormY[vid] > -0.18) continue; // Ignore near-vertical wall wrinkles
+        if (vNormY[vid] > -0.15) continue; // Ignore near-vertical wall wrinkles
         const pt = new THREE.Vector3(vPosX[vid], vPosY[vid], vPosZ[vid]);
         if (isSealedInterior(pt)) continue;
 
-        // Prominence check: a REAL floating island (like a sword hook, elbow, cape tip) has open air
-        // directly below it (center ray + at least 3 of 5 micro-offset rays clear > 1.2mm).
-        // Tiny sculpted dimples on a slanted wall hit the wall immediately and get filtered out!
+        // Prominence check: a REAL floating island (hair spike, finger, sword hook, cape tip) has open air
+        // directly below it (center ray + at least 3 of 5 scale-adapted micro-offset rays clear).
         let clearCount = 0;
         let centerClear = false;
         for (let k = 0; k < probeOffsets.length; k++) {
           const [ox, oz] = probeOffsets[k];
           const downRay = new THREE.Ray(
-            new THREE.Vector3(pt.x + ox, pt.y - 0.12, pt.z + oz),
+            new THREE.Vector3(pt.x + ox, pt.y - 0.1, pt.z + oz),
             downDir
           );
           const hit = bvh.raycastFirst(downRay, THREE.DoubleSide);
-          if (!hit || hit.distance > 1.2) {
+          if (!hit || hit.distance > clearDistThreshold) {
             clearCount++;
             if (k === 0) centerClear = true;
           }
@@ -523,13 +524,15 @@ export function generateSmartSupportsForPlate(
         }
       }
 
-      // Deduplicate closely clustered island vertices within 2.4mm (clean, surgical, non-excessive!)
+      // Scale-adaptive island deduplication (1.2mm on 3cm minis so individual hair spikes & fingers are kept!)
+      const islDedupMm = Math.max(0.95, 2.2 * sizeScale);
+      const islDedupSq = islDedupMm * islDedupMm;
       topoIslands.sort((a, b) => a.point.y - b.point.y);
       const keptIslands: { point: THREE.Vector3; normal: THREE.Vector3 }[] = [];
       for (const isl of topoIslands) {
         let dup = false;
         for (const k of keptIslands) {
-          if (isl.point.distanceToSquared(k.point) < 2.4 * 2.4) {
+          if (isl.point.distanceToSquared(k.point) < islDedupSq) {
             dup = true;
             break;
           }
@@ -583,8 +586,9 @@ export function generateSmartSupportsForPlate(
   for (const cand of rawCandidates) {
     const isSteepRed = cand.normal.y < -0.78;
     const wBoost = modelWeightBoost.get(cand.modelId) ?? 1.0;
+    const sScaleThin = modelSizeScale.get(cand.modelId) ?? 1.0;
     const minDist = cand.isIsland
-      ? Math.max(1.2, Math.min(2.8, spacingMm * 0.55))
+      ? Math.max(0.85, Math.min(2.6, spacingMm * 0.55) * sScaleThin)
       : cand.loadClass === 'heavy' && wBoost > 1.05
       ? Math.max(1.2, spacingMm * 0.65)
       : isSteepRed

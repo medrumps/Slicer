@@ -18,6 +18,9 @@ export interface QuoteExportData {
  */
 function captureViewportSnapshot(): string | null {
   try {
+    const hook = (window as unknown as { __resinflowCaptureSnapshot?: () => string })
+      .__resinflowCaptureSnapshot;
+    if (hook) return hook();
     const canvas = document.querySelector('canvas');
     if (!canvas) return null;
     return canvas.toDataURL('image/png');

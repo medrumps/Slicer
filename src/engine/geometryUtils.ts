@@ -1,14 +1,25 @@
 import * as THREE from 'three';
+import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ModelInstance, Plate, SupportBrace, SupportItem, SupportTrunk, Vec3 } from '../types/slicer';
 
+// Enable 1000x faster BVH-accelerated raycasting globally for all Three.js meshes
+THREE.Mesh.prototype.raycast = acceleratedRaycast;
+
 // Global in-memory registry for BufferGeometries (keeps Zustand state serializable & lightweight)
 const geometryRegistry = new Map<string, THREE.BufferGeometry>();
 
 export function registerGeometry(id: string, geo: THREE.BufferGeometry): void {
+  if (!(geo as unknown as { boundsTree?: MeshBVH }).boundsTree && geo.getAttribute('position')) {
+    try {
+      (geo as unknown as { boundsTree?: MeshBVH }).boundsTree = new MeshBVH(geo);
+    } catch {
+      // ignore degenerate geometries
+    }
+  }
   geometryRegistry.set(id, geo);
 }
 
