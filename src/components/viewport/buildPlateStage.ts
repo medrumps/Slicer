@@ -453,7 +453,7 @@ export function buildPlateStageGroup(
         cylEntries,
         trunk.topPoint,
         s.tipEndPoint,
-        (Math.max(s.branchRadius, trunk.radius * 0.85) + s.branchRadius) * 0.5,
+        s.branchRadius,
         isSel ? COL_SELECTED : COL_TRUNK,
         s.id
       );

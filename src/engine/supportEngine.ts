@@ -1463,14 +1463,26 @@ export function fuseSupportsIntoOneTrunk(
     if (h > maxHoriz) maxHoriz = h;
   }
 
+  // Preserve the proportional scale of the existing trunks being fused (so miniature supports stay slim!)
+  const oldTrunkMap = new Map(trunks.map((t) => [t.id, t]));
+  const existingRadii = targetSupports
+    .map((s) => oldTrunkMap.get(s.trunkId)?.radius)
+    .filter((r): r is number => typeof r === 'number' && r > 0);
+  const avgExistingRadius =
+    existingRadii.length > 0
+      ? existingRadii.reduce((a, b) => a + b, 0) / existingRadii.length
+      : settings.shaftDiameterMm / 2;
+  const fusedRadius = avgExistingRadius * (1 + Math.min(targetSupports.length - 1, 4) * 0.05);
+  const fusedBaseRadius = Math.max(fusedRadius * 2.2, Math.min(settings.baseDiameterMm / 2, fusedRadius * 3.0));
+
   const junctionY = Math.max(settings.baseHeightMm + 0.8, minY - Math.max(2.0, maxHoriz * 0.95));
   const newTrunkId = nextId('trk');
   const newTrunk: SupportTrunk = {
     id: newTrunkId,
     topPoint: [cx, junctionY, cz],
     basePoint: [cx, 0, cz],
-    radius: (settings.shaftDiameterMm / 2) * (1 + Math.min(targetSupports.length - 1, 4) * 0.1),
-    baseRadius: (settings.baseDiameterMm / 2) * 1.12,
+    radius: fusedRadius,
+    baseRadius: fusedBaseRadius,
     baseHeight: settings.baseHeightMm,
     supportIds: targetSupports.map((s) => s.id),
   };
