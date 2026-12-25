@@ -14,6 +14,7 @@ import {
   emptyStats,
   HistorySnapshot,
   SlicerState,
+  uid,
 } from '../storeHelpers';
 
 export const createSupportSlice: StateCreator<
@@ -25,6 +26,8 @@ export const createSupportSlice: StateCreator<
     | 'toggleSelectSupport'
     | 'setActiveSupportSection'
     | 'adjustSelectedSupportSectionRadius'
+    | 'moveSupportControlPoint'
+    | 'addBranchToSelectedSupport'
     | 'clearSupportSelection'
     | 'generateSupportsActivePlate'
     | 'generateSupportsAllPlates'
@@ -125,6 +128,156 @@ export const createSupportSlice: StateCreator<
                 s.selectedSupportIds.length === 1 ? 'suporte' : 'suportes'
               })`
             : s.statusMessage,
+      };
+    }),
+
+  moveSupportControlPoint: (supportId, part, pos) =>
+    set((s) => {
+      const plate = s.plates.find((p) => p.id === s.activePlateId);
+      if (!plate) return s;
+      const sup = plate.supports.find((x) => x.id === supportId);
+      if (!sup) return s;
+
+      const clamped: Vec3 = [pos[0], Math.max(0.1, pos[1]), pos[2]];
+      let nextSupports = plate.supports;
+      let nextTrunks = plate.trunks;
+
+      if (part === 'tip') {
+        nextSupports = plate.supports.map((x) =>
+          x.id === supportId ? { ...x, contactPoint: clamped } : x
+        );
+      } else if (part === 'branch') {
+        nextSupports = plate.supports.map((x) =>
+          x.id === supportId ? { ...x, tipEndPoint: clamped } : x
+        );
+      } else if (part === 'trunk' && sup.trunkId !== 'mini') {
+        nextTrunks = plate.trunks.map((t) =>
+          t.id === sup.trunkId
+            ? { ...t, topPoint: [clamped[0], Math.max(t.baseHeight + 0.4, clamped[1]), clamped[2]] }
+            : t
+        );
+      } else if (part === 'base' && sup.trunkId !== 'mini') {
+        nextTrunks = plate.trunks.map((t) =>
+          t.id === sup.trunkId ? { ...t, basePoint: [clamped[0], 0, clamped[2]] } : t
+        );
+      }
+
+      return {
+        plates: s.plates.map((p) =>
+          p.id === s.activePlateId ? { ...p, supports: nextSupports, trunks: nextTrunks } : p
+        ),
+      };
+    }),
+
+  addBranchToSelectedSupport: (modelId, point, normal) =>
+    set((s) => {
+      const plate = s.plates.find((p) => p.id === s.activePlateId);
+      if (!plate || s.selectedSupportIds.length === 0) return s;
+      const hostSup = plate.supports.find((x) => x.id === s.selectedSupportIds[0]);
+      if (!hostSup) return s;
+
+      const snap: HistorySnapshot = {
+        plates: clonePlatesForHistory(s.plates),
+        activePlateId: s.activePlateId,
+      };
+
+      let hostTrunk = plate.trunks.find((t) => t.id === hostSup.trunkId);
+      let nextTrunks = [...plate.trunks];
+
+      // Compute clean tip neck stepping down/outward toward the host trunk
+      const nLen = Math.hypot(normal[0], normal[1], normal[2]) || 1;
+      const nx = normal[0] / nLen;
+      const ny = normal[1] / nLen;
+      const nz = normal[2] / nLen;
+      const tipLen = Math.min(1.6, Math.max(0.65, point[1] * 0.35));
+      const tipEndPoint: Vec3 = [
+        point[0] + nx * 0.35,
+        Math.max(s.supportSettings.baseHeightMm + 0.6, point[1] - tipLen),
+        point[2] + nz * 0.35,
+      ];
+
+      const newSupId = uid('sup_br');
+
+      if (!hostTrunk) {
+        // Host was a mini-support: promote it into a shared trunk cleanly!
+        const newTrunkId = uid('trk_br');
+        const cx = (hostSup.tipEndPoint[0] + tipEndPoint[0]) * 0.5;
+        const cz = (hostSup.tipEndPoint[2] + tipEndPoint[2]) * 0.5;
+        const jY = Math.max(
+          s.supportSettings.baseHeightMm + 0.8,
+          Math.min(hostSup.tipEndPoint[1], tipEndPoint[1]) - 2.2
+        );
+        hostTrunk = {
+          id: newTrunkId,
+          topPoint: [cx, jY, cz],
+          basePoint: [cx, 0, cz],
+          radius: Math.max(hostSup.branchRadius * 1.15, 0.32),
+          baseRadius: Math.max(1.0, hostSup.branchRadius * 3.0),
+          baseHeight: s.supportSettings.baseHeightMm,
+          supportIds: [hostSup.id, newSupId],
+        };
+        nextTrunks.push(hostTrunk);
+      } else {
+        // Ensure trunk junction sits below the new branch neck so the branch prints cleanly upward!
+        const safeTopY = Math.min(
+          hostTrunk.topPoint[1],
+          Math.max(hostTrunk.baseHeight + 0.6, tipEndPoint[1] - 1.2)
+        );
+        nextTrunks = nextTrunks.map((t) =>
+          t.id === hostTrunk!.id
+            ? {
+                ...t,
+                topPoint: [t.topPoint[0], safeTopY, t.topPoint[2]],
+                supportIds: [...t.supportIds, newSupId],
+              }
+            : t
+        );
+      }
+
+      const newBranch: typeof hostSup = {
+        id: newSupId,
+        modelId,
+        contactPoint: point,
+        contactNormal: [nx, ny, nz],
+        tipEndPoint,
+        trunkId: hostTrunk.id,
+        isIsland: false,
+        loadClass: 'light',
+        tipRadius: hostSup.tipRadius,
+        branchRadius: hostSup.branchRadius,
+        penetrationMm: hostSup.penetrationMm ?? s.supportSettings.tipPenetrationMm ?? 0.2,
+      };
+
+      const nextSupports = [
+        ...plate.supports.map((x) =>
+          x.id === hostSup.id && x.trunkId === 'mini'
+            ? { ...x, trunkId: hostTrunk!.id, isMiniSupport: false, miniAnchorPoint: undefined }
+            : x
+        ),
+        newBranch,
+      ];
+
+      return {
+        plates: s.plates.map((p) =>
+          p.id === s.activePlateId
+            ? {
+                ...p,
+                supports: nextSupports,
+                trunks: nextTrunks,
+                supportStats: computeSupportStats(
+                  nextSupports,
+                  nextTrunks,
+                  p.braces,
+                  s.supportSettings
+                ),
+              }
+            : p
+        ),
+        historyPast: [...s.historyPast.slice(-24), snap],
+        historyFuture: [],
+        statusMessage: `Novo ramo adicionado ao tronco (${
+          (nextTrunks.find((t) => t.id === hostTrunk!.id)?.supportIds.length ?? 2)
+        } pontas no mesmo tronco!)`,
       };
     }),
 

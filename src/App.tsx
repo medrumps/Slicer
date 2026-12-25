@@ -189,6 +189,8 @@ export const App: React.FC = () => {
         state.setActiveTool(state.activeTool === 'lay-flat' ? 'select' : 'lay-flat');
       else if (k === 'b')
         state.setActiveTool(state.activeTool === 'block-support' ? 'select' : 'block-support');
+      else if (k === 'g' && state.selectedSupportIds.length > 0)
+        state.setActiveTool(state.activeTool === 'add-branch' ? 'select' : 'add-branch');
       else if (k === 'h') state.cycleSupportVisibility();
       else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         e.preventDefault();

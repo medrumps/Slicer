@@ -472,6 +472,12 @@ export interface SlicerState {
   ) => void;
   setActiveSupportSection: (part: 'tip' | 'branch' | 'trunk' | 'base') => void;
   adjustSelectedSupportSectionRadius: (deltaSteps: number) => void;
+  moveSupportControlPoint: (
+    supportId: string,
+    part: 'tip' | 'branch' | 'trunk' | 'base',
+    pos: Vec3
+  ) => void;
+  addBranchToSelectedSupport: (modelId: string, point: Vec3, normal: Vec3) => void;
   clearSupportSelection: () => void;
   generateSupportsActivePlate: () => void;
   generateSupportsAllPlates: () => void;

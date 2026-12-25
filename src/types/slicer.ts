@@ -329,6 +329,7 @@ export type ActiveTool =
   | 'paint-split'
   | 'measure'
   | 'lay-flat'
-  | 'block-support';
+  | 'block-support'
+  | 'add-branch';
 
 export type ViewMode = 'single' | 'overview';

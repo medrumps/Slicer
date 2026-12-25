@@ -44,6 +44,7 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
   const selectedSupportIds = useSlicerStore((s) => s.selectedSupportIds);
   const activeSupportSection = useSlicerStore((s) => s.activeSupportSection);
   const setActiveSupportSection = useSlicerStore((s) => s.setActiveSupportSection);
+  const setActiveTool = useSlicerStore((s) => s.setActiveTool);
   const clearSupportSelection = useSlicerStore((s) => s.clearSupportSelection);
   const assemblyPreview = useSlicerStore((s) => s.assemblyPreview);
   const assemblyRotateX90 = useSlicerStore((s) => s.assemblyRotateX90);
@@ -391,12 +392,39 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
                 </button>
               );
             })}
-            <span className="hidden md:inline text-[10px] text-amber-300/90 pl-1 whitespace-nowrap">
-              🖱️ Bolinha ajusta
+            <span className="hidden xl:inline text-[10px] text-amber-300/90 pl-1 whitespace-nowrap">
+              🖱️ Bolinha
             </span>
             <button
               type="button"
-              onClick={clearSupportSelection}
+              onClick={() => setActiveTool(activeTool === 'move' ? 'select' : 'move')}
+              title="Mover este nó (Ponta / Ramo / Tronco / Base) com as setas 3D (Atalho W)"
+              className={`px-2 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer whitespace-nowrap border ${
+                activeTool === 'move'
+                  ? 'bg-amber-400 text-slate-950 border-amber-300'
+                  : 'bg-slate-800 hover:bg-slate-700 text-amber-200 border-amber-400/40'
+              }`}
+            >
+              Mover (W)
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTool(activeTool === 'add-branch' ? 'select' : 'add-branch')}
+              title="Clique na peça para puxar uma nova ponta/ramo direto deste tronco (Atalho G)"
+              className={`px-2 py-1 rounded-lg text-[10px] font-bold transition cursor-pointer whitespace-nowrap border ${
+                activeTool === 'add-branch'
+                  ? 'bg-emerald-400 text-slate-950 border-emerald-300'
+                  : 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border-emerald-400/50'
+              }`}
+            >
+              + Ramo (G)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                clearSupportSelection();
+                if (activeTool === 'add-branch') setActiveTool('select');
+              }}
               title="Desmarcar suporte (Esc) — devolve a bolinha para Zoom"
               className="ml-0.5 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] font-bold cursor-pointer"
             >

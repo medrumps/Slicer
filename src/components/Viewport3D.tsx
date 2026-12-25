@@ -48,6 +48,7 @@ export const Viewport3D: React.FC = () => {
   const contentGroupRef = useRef<THREE.Group | null>(null);
   const modelsGroupRef = useRef<THREE.Group | null>(null);
   const supportsGroupRef = useRef<THREE.Group | null>(null);
+  const supportNodeHelperRef = useRef<THREE.Object3D | null>(null);
   const clipPlaneRef = useRef<THREE.Plane>(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
   const hideUnderPlateRef = useRef<THREE.Object3D[]>([]);
   const clipStencilsRef = useRef<THREE.Object3D[]>([]);
@@ -135,7 +136,20 @@ export const Viewport3D: React.FC = () => {
 
     transform.addEventListener('objectChange', () => {
       const obj = transform.object as THREE.Mesh | undefined;
-      if (!obj || !obj.geometry) return;
+      if (!obj) return;
+      if (obj.userData?.kind === 'support-node') {
+        const sid = obj.userData.supportId as string | undefined;
+        const part = obj.userData.part as SupportSection | undefined;
+        if (sid && part) {
+          if (part === 'base') obj.position.y = 0;
+          else if (obj.position.y < 0.15) obj.position.y = 0.15;
+          useSlicerStore
+            .getState()
+            .moveSupportControlPoint(sid, part, [obj.position.x, obj.position.y, obj.position.z]);
+        }
+        return;
+      }
+      if (!obj.geometry) return;
       const { minY } = computeRotatedVerticalBounds(
         obj.geometry,
         [obj.rotation.x, obj.rotation.y, obj.rotation.z],
@@ -197,6 +211,10 @@ export const Viewport3D: React.FC = () => {
     const contentGroup = new THREE.Group();
     const modelsGroup = new THREE.Group();
     const supportsGroup = new THREE.Group();
+    const supportNodeHelper = new THREE.Object3D();
+    supportNodeHelper.userData = { kind: 'support-node' };
+    scene.add(supportNodeHelper);
+    supportNodeHelperRef.current = supportNodeHelper;
     contentGroup.add(modelsGroup, supportsGroup);
     scene.add(contentGroup);
     contentGroupRef.current = contentGroup;
@@ -290,6 +308,7 @@ export const Viewport3D: React.FC = () => {
         state.viewMode !== 'single' ||
         (state.activeTool !== 'add-support' &&
           state.activeTool !== 'add-micro-support' &&
+          state.activeTool !== 'add-branch' &&
           state.activeTool !== 'delete-support' &&
           state.activeTool !== 'paint-split')
       ) {
@@ -325,7 +344,11 @@ export const Viewport3D: React.FC = () => {
 
       paintBrushSphere.visible = false;
 
-      if (state.activeTool === 'add-support' || state.activeTool === 'add-micro-support') {
+      if (
+        state.activeTool === 'add-support' ||
+        state.activeTool === 'add-micro-support' ||
+        state.activeTool === 'add-branch'
+      ) {
         deleteRing.visible = false;
         const hits = raycaster
           .intersectObjects(pickablesRef.current.models, false)
@@ -334,7 +357,8 @@ export const Viewport3D: React.FC = () => {
           const hit = hits[0];
           const pt = hit.point;
           const isMicro = state.activeTool === 'add-micro-support';
-          const ghostColor = isMicro ? '#a3e635' : '#34d399';
+          const isBranch = state.activeTool === 'add-branch';
+          const ghostColor = isBranch ? '#38bdf8' : isMicro ? '#a3e635' : '#34d399';
           const dotRadius = isMicro
             ? 0.08
             : Math.max(0.1, Math.min(0.2, (state.supportSettings.tipDiameterMm || 0.35) * 0.45));
@@ -355,16 +379,31 @@ export const Viewport3D: React.FC = () => {
           ghostAimRing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normVec);
           ghostAimRing.scale.setScalar(ringRadius);
 
-          ghostLineGeo.setFromPoints([
-            pt,
-            new THREE.Vector3(
-              pt.x,
-              isMicro ? Math.max(0.1, pt.y - 6) : 0.1,
-              pt.z
-            ),
-          ]);
-          ghostBaseRing.visible = !isMicro;
-          ghostBaseRing.position.set(pt.x, 0.15, pt.z);
+          if (isBranch) {
+            const activePl = state.plates.find((p) => p.id === state.activePlateId);
+            const hostSup = activePl?.supports.find((s) => s.id === state.selectedSupportIds[0]);
+            const hostTrk = hostSup
+              ? activePl?.trunks.find((t) => t.id === hostSup.trunkId)
+              : undefined;
+            const anchor = hostTrk
+              ? new THREE.Vector3(...hostTrk.topPoint)
+              : hostSup
+              ? new THREE.Vector3(...hostSup.tipEndPoint)
+              : new THREE.Vector3(pt.x, 0.1, pt.z);
+            ghostLineGeo.setFromPoints([pt, anchor]);
+            ghostBaseRing.visible = false;
+          } else {
+            ghostLineGeo.setFromPoints([
+              pt,
+              new THREE.Vector3(
+                pt.x,
+                isMicro ? Math.max(0.1, pt.y - 6) : 0.1,
+                pt.z
+              ),
+            ]);
+            ghostBaseRing.visible = !isMicro;
+            ghostBaseRing.position.set(pt.x, 0.15, pt.z);
+          }
         } else {
           ghostGroup.visible = false;
         }
@@ -486,7 +525,8 @@ export const Viewport3D: React.FC = () => {
       if (
         state.activeTool === 'add-hole' ||
         state.activeTool === 'add-support' ||
-        state.activeTool === 'add-micro-support'
+        state.activeTool === 'add-micro-support' ||
+        state.activeTool === 'add-branch'
       ) {
         const hits = raycaster
           .intersectObjects(pickablesRef.current.models, false)
@@ -500,6 +540,8 @@ export const Viewport3D: React.FC = () => {
             : new THREE.Vector3(0, -1, 0);
           if (state.activeTool === 'add-hole') {
             state.addDrainHoleAt(modelId, pt, [normVec.x, normVec.y, normVec.z]);
+          } else if (state.activeTool === 'add-branch') {
+            state.addBranchToSelectedSupport(modelId, pt, [normVec.x, normVec.y, normVec.z]);
           } else if (state.activeTool === 'add-micro-support') {
             state.addManualMicroSupportAt(modelId, pt, [normVec.x, normVec.y, normVec.z]);
           } else {
@@ -863,6 +905,69 @@ export const Viewport3D: React.FC = () => {
     activeSupportSection,
     supportVisibility,
     assemblyPreview,
+  ]);
+
+  // 2b. Attach 3D Move Gizmo directly to the selected support's active node (Ponta / Ramo / Tronco / Base)!
+  useEffect(() => {
+    const transform = transformRef.current;
+    const nodeHelper = supportNodeHelperRef.current;
+    if (!transform || !nodeHelper) return;
+
+    if (
+      viewMode === 'single' &&
+      !assemblyPreview &&
+      selectedSupportIds.length === 1 &&
+      activeTool === 'move'
+    ) {
+      const activePl = plates.find((p) => p.id === activePlateId);
+      const sup = activePl?.supports.find((s) => s.id === selectedSupportIds[0]);
+      if (sup) {
+        const trk = activePl?.trunks.find((t) => t.id === sup.trunkId);
+        let targetPos: Vec3 = sup.tipEndPoint;
+        if (activeSupportSection === 'tip') targetPos = sup.contactPoint;
+        else if (activeSupportSection === 'branch') targetPos = sup.tipEndPoint;
+        else if (activeSupportSection === 'trunk' && trk) targetPos = trk.topPoint;
+        else if (activeSupportSection === 'base' && trk) targetPos = trk.basePoint;
+
+        nodeHelper.userData = {
+          kind: 'support-node',
+          supportId: sup.id,
+          part: activeSupportSection,
+        };
+        if (!transform.dragging) {
+          nodeHelper.position.set(targetPos[0], targetPos[1], targetPos[2]);
+        }
+        transform.setMode('translate');
+        transform.attach(nodeHelper);
+        return;
+      }
+    }
+
+    if (transform.object === nodeHelper) {
+      transform.detach();
+      if (
+        viewMode === 'single' &&
+        selectedModelId &&
+        (activeTool === 'move' || activeTool === 'rotate' || activeTool === 'scale')
+      ) {
+        const mesh = activeModelMeshesRef.current.get(selectedModelId);
+        if (mesh) {
+          transform.setMode(
+            activeTool === 'move' ? 'translate' : activeTool === 'rotate' ? 'rotate' : 'scale'
+          );
+          transform.attach(mesh);
+        }
+      }
+    }
+  }, [
+    plates,
+    activePlateId,
+    viewMode,
+    assemblyPreview,
+    selectedSupportIds,
+    activeSupportSection,
+    activeTool,
+    selectedModelId,
   ]);
 
   // 3. ZERO-REBUILD 120 FPS Clipping Plane Update when dragging CAMADA slider!
