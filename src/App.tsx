@@ -190,6 +190,18 @@ export const App: React.FC = () => {
       else if (k === 'b')
         state.setActiveTool(state.activeTool === 'block-support' ? 'select' : 'block-support');
       else if (k === 'h') state.cycleSupportVisibility();
+      else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        const activePl = state.plates.find((p) => p.id === state.activePlateId);
+        let maxY = 40;
+        for (const m of activePl?.models ?? []) {
+          const topY = m.position[1] + (m.baseSize[1] * Math.abs(m.scale[1])) / 2;
+          if (topY > maxY) maxY = topY;
+        }
+        const oneLayerPct = (Math.max(0.01, state.printSettings.layerHeightMm) / (maxY + 2)) * 100;
+        const delta = (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 10 : 1);
+        state.setClippingPercent(state.clippingPercent + delta * oneLayerPct);
+      }
       else if (e.key === 'Delete' || e.key === 'Backspace') {
         if (state.selectedSupportIds.length > 0) {
           state.selectedSupportIds.forEach((id) => state.deleteSupportById(id));

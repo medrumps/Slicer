@@ -608,9 +608,14 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
       {!assemblyPreview && (() => {
         const isCutActive = clippingInverted ? clippingPercent > 0 : clippingPercent < 100;
         const resetVal = clippingInverted ? 0 : 100;
+        const oneLayerPct = (Math.max(0.01, layerHeightMm) / Math.max(1, maxPlateY)) * 100;
+        const stepLayers = (deltaLayers: number) => {
+          const next = Math.max(0, Math.min(100, clippingPercent + deltaLayers * oneLayerPct));
+          setClippingPercent(next);
+        };
         return (
           <div
-            className="absolute right-3 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-2 py-2.5 px-2 rounded-2xl bg-[#121622]/90 border border-slate-700/80 shadow-xl backdrop-blur-md select-none"
+            className="absolute right-3 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-1.5 py-2.5 px-2 rounded-2xl bg-[#121622]/90 border border-slate-700/80 shadow-xl backdrop-blur-md select-none"
             title={
               clippingInverted
                 ? 'Modo Topo → Base: oculta camadas de baixo para você enxergar ilhas olhando por baixo!'
@@ -636,26 +641,44 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
 
             <div className="text-center leading-tight">
               <div className="text-[11px] font-mono font-bold text-white">
-                {isCutActive ? `${currentCutMm.toFixed(1)}` : '100%'}
+                {isCutActive ? `${currentCutMm.toFixed(2)}` : '100%'}
               </div>
               <div className="text-[9px] font-mono text-slate-400">
                 {isCutActive ? `mm • C.${currentCutLayer}` : 'Inteiro'}
               </div>
             </div>
 
+            <button
+              type="button"
+              onClick={(e) => stepLayers(e.shiftKey ? 10 : 1)}
+              title="Subir +1 camada (+0,05mm) • Shift+Clique: +10 camadas • Atalho: Seta ↑"
+              className="w-6 h-5 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-600/80 text-xs font-bold text-slate-100 flex items-center justify-center leading-none cursor-pointer transition"
+            >
+              +
+            </button>
+
             <input
               type="range"
               min={0}
               max={100}
-              step={1}
+              step={0.1}
               value={clippingPercent}
               onChange={(e) => setClippingPercent(Number(e.target.value))}
               aria-label="Corte horizontal de camadas (Z)"
               style={{ writingMode: 'vertical-lr', direction: 'rtl' }}
-              className={`h-44 w-4 cursor-pointer ${
+              className={`h-40 w-4 cursor-pointer ${
                 clippingInverted ? 'accent-amber-400' : 'accent-violet-400'
               }`}
             />
+
+            <button
+              type="button"
+              onClick={(e) => stepLayers(e.shiftKey ? -10 : -1)}
+              title="Descer -1 camada (-0,05mm) • Shift+Clique: -10 camadas • Atalho: Seta ↓"
+              className="w-6 h-5 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-600/80 text-xs font-bold text-slate-100 flex items-center justify-center leading-none cursor-pointer transition"
+            >
+              −
+            </button>
 
             {isCutActive ? (
               <button
