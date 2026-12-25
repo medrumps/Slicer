@@ -312,6 +312,7 @@ export function generateSmartSupportsForPlate(
   const allBvhs = worldMeshes.map((w) => w.bvh);
   const rawCandidates: CandidatePoint[] = [];
   const modelWeightBoost = new Map<string, number>();
+  const modelSizeScale = new Map<string, number>();
 
   const criticalCos = -Math.cos((settings.overhangAngleDeg * Math.PI) / 180);
   // Expressive spacing range driven directly by density (20% -> 7.4mm, 60% -> 4.5mm, 80% -> 3.0mm, 100% -> 1.6mm)
@@ -320,6 +321,15 @@ export function generateSmartSupportsForPlate(
   const hitOuter = { point: new THREE.Vector3(), distance: 0, faceIndex: 0 };
 
   for (const { model, geometry, bvh, outerShellBvh, worldHoleCenters } of worldMeshes) {
+    // Physical size auto-scaling: 30mm (3cm) miniatures automatically get slim 0.58x trunks/tips/braces,
+    // smoothly scaling up to 1.0x for 90mm+ statues — zero manual preset switching needed!
+    const wMm = model.baseSize[0] * Math.abs(model.scale[0]);
+    const hMm = model.baseSize[1] * Math.abs(model.scale[1]);
+    const dMm = model.baseSize[2] * Math.abs(model.scale[2]);
+    const maxDimMm = Math.max(wMm, hMm, dMm);
+    const sizeScale = Math.max(0.58, Math.min(1.0, (maxDimMm - 18) / 72));
+    modelSizeScale.set(model.id, sizeScale);
+
     // Load-aware reinforcement: heavy solid parts generate much higher FEP peel force
     const scaleVol = Math.abs(model.scale[0] * model.scale[1] * model.scale[2]);
     const modelVolMl = (model.baseVolumeMm3 * scaleVol) / 1000;
@@ -607,24 +617,28 @@ export function generateSmartSupportsForPlate(
 
   const pendingTips: PendingTip[] = [];
   for (const cand of selected) {
-    // Load-aware adaptive tip sizing directly proportional to user's tipDiameterMm:
-    // - Solid / heavy models automatically reinforce bottom/medium anchors to resist FEP peel force
-    // - Upper/delicate zones keep fine tips for easy removal & minimal marks
+    // Load-aware + physical size-adaptive tip sizing directly proportional to user's tipDiameterMm:
+    // - Small miniatures (< 60mm) automatically scale down tips & branches so they never swallow details
+    // - Heavy solid statues (> 8mL) reinforce bottom anchors to resist FEP peel force
     const wBoost = modelWeightBoost.get(cand.modelId) ?? 1.0;
+    const sScale = modelSizeScale.get(cand.modelId) ?? 1.0;
+    const tipSizeFactor = 0.72 + 0.28 * sScale; // 30mm mini -> 0.88x tip, 90mm+ -> 1.0x
+    const effShaftMm = settings.shaftDiameterMm * sScale;
+
     const tipDiameter =
       cand.loadClass === 'heavy'
-        ? Math.min(1.1, Math.max(settings.tipDiameterMm, settings.tipDiameterMm * 1.25 * wBoost))
+        ? Math.min(1.1, Math.max(0.24, settings.tipDiameterMm * 1.25 * wBoost * tipSizeFactor))
         : cand.loadClass === 'medium'
-        ? Math.min(0.9, settings.tipDiameterMm * 0.95 * (1 + (wBoost - 1) * 0.5))
-        : Math.max(0.2, settings.tipDiameterMm * 0.72);
+        ? Math.min(0.9, Math.max(0.22, settings.tipDiameterMm * 0.95 * (1 + (wBoost - 1) * 0.5) * tipSizeFactor))
+        : Math.max(0.18, settings.tipDiameterMm * 0.72 * tipSizeFactor);
     const tipRadius = tipDiameter / 2;
 
     const branchDiameter =
       cand.loadClass === 'heavy'
-        ? Math.max(tipDiameter * 1.6, settings.shaftDiameterMm * 0.9 * Math.min(1.2, wBoost))
+        ? Math.max(tipDiameter * 1.5, effShaftMm * 0.9 * Math.min(1.2, wBoost))
         : cand.loadClass === 'medium'
-        ? Math.max(tipDiameter * 1.5, settings.shaftDiameterMm * 0.72)
-        : Math.max(0.52, settings.shaftDiameterMm * 0.55);
+        ? Math.max(tipDiameter * 1.4, effShaftMm * 0.72)
+        : Math.max(0.38, effShaftMm * 0.55);
     const branchRadius = branchDiameter / 2;
 
     const userTipLen = Math.max(0.8, settings.tipLengthMm ?? 2.2);
@@ -740,15 +754,19 @@ export function generateSmartSupportsForPlate(
   const soloQueue: PendingTip[] = [];
   const braceSlimFactor = settings.enableCrossBracing ? 0.88 : 1.0;
 
-  const emitSoloTip = (tip: PendingTip) => {
-    const soloTrunkRadius = (settings.shaftDiameterMm / 2) * braceSlimFactor;
-    const soloBaseRadius = settings.baseDiameterMm / 2;
+  // Anti-light-bleed mesh clearance so trunks & braces NEVER graze/fuse into miniature legs or bases
+  const MESH_CLEARANCE_MM = 0.55;
 
-    // 1. Try direct collision-free trunk from tipEnd to plate
+  const emitSoloTip = (tip: PendingTip) => {
+    const sScale = modelSizeScale.get(tip.cand.modelId) ?? 1.0;
+    const soloTrunkRadius = (settings.shaftDiameterMm / 2) * sScale * braceSlimFactor;
+    const soloBaseRadius = (settings.baseDiameterMm / 2) * (0.7 + 0.3 * sScale);
+
+    // 1. Try direct collision-free trunk from tipEnd to plate (with +0.55mm light-bleed clearance!)
     const directBase = findCollisionFreeBase(
       tip.tipEnd,
       settings.baseHeightMm,
-      soloTrunkRadius,
+      soloTrunkRadius + MESH_CLEARANCE_MM,
       allBvhs
     );
     if (directBase) {
@@ -782,8 +800,8 @@ export function generateSmartSupportsForPlate(
       tip.tipEnd,
       tip.cand.normal,
       settings.baseHeightMm,
-      tip.branchRadius,
-      soloTrunkRadius,
+      tip.branchRadius + 0.35,
+      soloTrunkRadius + MESH_CLEARANCE_MM,
       allBvhs
     );
     if (escape) {
@@ -880,12 +898,22 @@ export function generateSmartSupportsForPlate(
     }
 
     const clusterScale = 1 + Math.min(validTips.length - 1, 4) * 0.11;
-    const trunkRadius = (settings.shaftDiameterMm / 2) * clusterScale * braceSlimFactor;
+    const clusterSizeScale =
+      validTips.reduce((acc, t) => acc + (modelSizeScale.get(t.cand.modelId) ?? 1.0), 0) /
+      validTips.length;
+    const trunkRadius = (settings.shaftDiameterMm / 2) * clusterSizeScale * clusterScale * braceSlimFactor;
     const baseRadius =
-      (settings.baseDiameterMm / 2) * (1 + Math.min(validTips.length - 1, 3) * 0.08);
+      (settings.baseDiameterMm / 2) *
+      (0.7 + 0.3 * clusterSizeScale) *
+      (1 + Math.min(validTips.length - 1, 3) * 0.08);
 
-    // Verify trunk (topVec -> base) is 100% collision-free!
-    const validBase = findCollisionFreeBase(topVec, settings.baseHeightMm, trunkRadius, allBvhs);
+    // Verify trunk (topVec -> base) has +0.55mm light-bleed clearance from all model surfaces!
+    const validBase = findCollisionFreeBase(
+      topVec,
+      settings.baseHeightMm,
+      trunkRadius + MESH_CLEARANCE_MM,
+      allBvhs
+    );
     if (!validBase) {
       // Trunk cannot clear the model from cluster centroid — route each tip individually around the silhouette!
       for (const tip of validTips) soloQueue.push(tip);
@@ -923,11 +951,17 @@ export function generateSmartSupportsForPlate(
     emitSoloTip(soloTip);
   }
 
-  // 4. Cross-Bracing (Conexões Cruzadas entre troncos próximos, com checagem cilíndrica anti-colisão)
+  // 4. Cross-Bracing (Conexões Cruzadas entre troncos próximos, com folga anti-light-bleed)
   const braces: SupportBrace[] = [];
   if (settings.enableCrossBracing && trunks.length >= 2) {
     const paired = new Set<string>();
-    const braceRadius = settings.braceDiameterMm / 2;
+    const avgPlateSizeScale =
+      modelSizeScale.size > 0
+        ? Array.from(modelSizeScale.values()).reduce((a, b) => a + b, 0) / modelSizeScale.size
+        : 1.0;
+    const braceRadius = Math.max(0.2, (settings.braceDiameterMm / 2) * avgPlateSizeScale);
+    const minBraceTrunkHeight = avgPlateSizeScale < 0.72 ? 22.0 : 16.0;
+    const braceClearance = braceRadius + 0.65;
 
     for (let i = 0; i < trunks.length; i++) {
       const a = trunks[i];
@@ -951,7 +985,7 @@ export function generateSmartSupportsForPlate(
         const b = trunks[n.idx];
         const maxSharedH = Math.min(a.topPoint[1], b.topPoint[1]);
         const minH = settings.baseHeightMm + 3.0;
-        if (maxSharedH < 16.0 || maxSharedH - minH < 10.0) continue;
+        if (maxSharedH < minBraceTrunkHeight || maxSharedH - minH < 10.0) continue;
 
         const tierHeight = Math.min(22, Math.max(13, n.dist * 1.45));
         for (let y = minH; y + 8.0 <= maxSharedH; y += tierHeight) {
@@ -962,7 +996,7 @@ export function generateSmartSupportsForPlate(
           const pB1 = interpolateTrunk(b, y);
           const pA2 = interpolateTrunk(a, yTop);
 
-          if (!cylinderHitsAnyMesh(pA1, pB2, braceRadius, allBvhs, 0.2, 0.2)) {
+          if (!cylinderHitsAnyMesh(pA1, pB2, braceClearance, allBvhs, 0.15, 0.15)) {
             braces.push({
               id: nextId('brc'),
               trunkAId: a.id,
@@ -972,7 +1006,7 @@ export function generateSmartSupportsForPlate(
               radius: braceRadius,
             });
           }
-          if (!cylinderHitsAnyMesh(pB1, pA2, braceRadius, allBvhs, 0.2, 0.2)) {
+          if (!cylinderHitsAnyMesh(pB1, pA2, braceClearance, allBvhs, 0.15, 0.15)) {
             braces.push({
               id: nextId('brc'),
               trunkAId: b.id,
