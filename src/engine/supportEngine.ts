@@ -102,7 +102,19 @@ function cylinderHitsAnyMesh(
 }
 
 /**
- * Finds the nearest lower mesh surface directly beneath `from` for part-to-part mini-support fallback.
+ * Fast exact check for whether a world-space point lies strictly INSIDE a closed mesh BVH:
+ * if a ray fired from `pt` first hits the BACKSIDE of a triangle (normal · dir > 0), `pt` is inside the solid!
+ */
+function isPointInsideBvh(pt: THREE.Vector3, bvh: MeshBVH): boolean {
+  const dir = new THREE.Vector3(0.37, 0.89, 0.26).normalize();
+  const hit = bvh.raycastFirst(new THREE.Ray(pt, dir), THREE.DoubleSide);
+  if (!hit || !hit.face) return false;
+  return hit.face.normal.dot(dir) > 0.01;
+}
+
+/**
+ * Finds the nearest UPWARD-FACING exterior lower mesh surface directly beneath `from`
+ * for part-to-part mini-support fallback. Never anchors on backfaces or through solid interiors!
  */
 function findLowerSurfaceAnchor(
   from: THREE.Vector3,
@@ -110,6 +122,8 @@ function findLowerSurfaceAnchor(
   minDist = 1.2,
   maxDist = 36.0
 ): THREE.Vector3 | null {
+  if (bvhs.some((bvh) => isPointInsideBvh(from, bvh))) return null;
+
   const downRay = new THREE.Ray(
     new THREE.Vector3(from.x, from.y - 0.12, from.z),
     new THREE.Vector3(0, -1, 0)
@@ -119,11 +133,19 @@ function findLowerSurfaceAnchor(
   for (const bvh of bvhs) {
     const hit = bvh.raycastFirst(downRay, THREE.DoubleSide);
     if (hit && hit.distance > minDist && hit.distance < maxDist && hit.distance < closest) {
+      // Must hit an upward-facing EXTERIOR surface (normal.y > 0.15), NEVER a downward underside backface!
+      if (!hit.face || hit.face.normal.y <= 0.15) continue;
       closest = hit.distance;
       hitPt = hit.point.clone();
     }
   }
-  return hitPt && hitPt.y > 0.8 ? hitPt : null;
+  if (!hitPt || hitPt.y <= 0.8) return null;
+
+  // Double-check midpoint is in open air (never traveling inside a solid base/wall)
+  const mid = from.clone().lerp(hitPt, 0.5);
+  if (bvhs.some((bvh) => isPointInsideBvh(mid, bvh))) return null;
+
+  return hitPt;
 }
 
 /**
@@ -623,7 +645,10 @@ export function generateSmartSupportsForPlate(
       if (candidateEnd.y < settings.baseHeightMm + 0.4) {
         candidateEnd.y = Math.max(settings.baseHeightMm + 0.25, cand.point.y * 0.5);
       }
-      if (!cylinderHitsAnyMesh(cand.point, candidateEnd, tipRadius * 0.5, allBvhs, 0.55, 0.08)) {
+      if (
+        !allBvhs.some((bvh) => isPointInsideBvh(candidateEnd, bvh)) &&
+        !cylinderHitsAnyMesh(cand.point, candidateEnd, tipRadius * 0.5, allBvhs, 0.55, 0.08)
+      ) {
         validTipEnd = candidateEnd;
         break;
       }
