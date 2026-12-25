@@ -45,6 +45,7 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
   const assemblyRotateX90 = useSlicerStore((s) => s.assemblyRotateX90);
   const showOverhangHeatmap = useSlicerStore((s) => s.showOverhangHeatmap);
   const showBuildVolume = useSlicerStore((s) => s.showBuildVolume);
+  const supportVisibility = useSlicerStore((s) => s.supportVisibility);
   const xrayMode = useSlicerStore((s) => s.xrayMode);
   const clippingPercent = useSlicerStore((s) => s.clippingPercent);
   const clippingInverted = useSlicerStore((s) => s.clippingInverted);
@@ -67,6 +68,7 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
   const toggleXrayMode = useSlicerStore((s) => s.toggleXrayMode);
   const toggleOverhangHeatmap = useSlicerStore((s) => s.toggleOverhangHeatmap);
   const toggleBuildVolume = useSlicerStore((s) => s.toggleBuildVolume);
+  const cycleSupportVisibility = useSlicerStore((s) => s.cycleSupportVisibility);
   const setClippingPercent = useSlicerStore((s) => s.setClippingPercent);
   const scaleAssemblyToHeight = useSlicerStore((s) => s.scaleAssemblyToHeight);
 
@@ -490,6 +492,26 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
             >
               <Eye className="w-3.5 h-3.5 shrink-0" />
               <span>Raio-X</span>
+            </button>
+            <button
+              onClick={cycleSupportVisibility}
+              title="Alternar visibilidade dos suportes (Atalho H): Todos → Só Pontas (ideal p/ caçar ilhas!) → Ocultar"
+              className={`whitespace-nowrap flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-medium transition cursor-pointer border ${
+                supportVisibility === 'tips-only'
+                  ? 'bg-emerald-500/25 border-emerald-400/60 text-emerald-200'
+                  : supportVisibility === 'hidden'
+                  ? 'bg-rose-500/20 border-rose-400/60 text-rose-200'
+                  : 'border-transparent text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <Eye className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {supportVisibility === 'tips-only'
+                  ? 'Só Pontas'
+                  : supportVisibility === 'hidden'
+                  ? 'Sem Sup.'
+                  : 'Suportes'}
+              </span>
             </button>
             <button
               onClick={toggleOverhangHeatmap}

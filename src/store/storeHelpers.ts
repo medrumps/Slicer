@@ -351,6 +351,7 @@ export interface SlicerState {
   measurePoints: Vec3[];
   showOverhangHeatmap: boolean;
   showBuildVolume: boolean;
+  supportVisibility: 'all' | 'tips-only' | 'hidden';
   assemblyPreview: boolean;
   assemblyRotateX90: boolean;
   xrayMode: boolean;
@@ -392,6 +393,7 @@ export interface SlicerState {
   setActiveTool: (tool: ActiveTool) => void;
   toggleOverhangHeatmap: () => void;
   toggleBuildVolume: () => void;
+  cycleSupportVisibility: () => void;
   toggleAssemblyPreview: () => void;
   toggleAssemblyRotateX90: () => void;
   setStatusMessage: (msg: string | null) => void;

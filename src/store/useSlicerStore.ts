@@ -36,6 +36,7 @@ export const useSlicerStore = create<SlicerState>((...a) => ({
   measurePoints: [],
   showOverhangHeatmap: false,
   showBuildVolume: true,
+  supportVisibility: 'all',
   assemblyPreview: false,
   assemblyRotateX90: false,
   xrayMode: false,

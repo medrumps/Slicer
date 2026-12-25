@@ -47,6 +47,7 @@ export const createPlateSlice: StateCreator<
     | 'setActiveTool'
     | 'toggleOverhangHeatmap'
     | 'toggleBuildVolume'
+    | 'cycleSupportVisibility'
     | 'toggleAssemblyPreview'
     | 'toggleAssemblyRotateX90'
     | 'setStatusMessage'
@@ -332,6 +333,23 @@ export const createPlateSlice: StateCreator<
   toggleOverhangHeatmap: () => set((s) => ({ showOverhangHeatmap: !s.showOverhangHeatmap })),
 
   toggleBuildVolume: () => set((s) => ({ showBuildVolume: !s.showBuildVolume })),
+
+  cycleSupportVisibility: () =>
+    set((s) => {
+      const next: 'all' | 'tips-only' | 'hidden' =
+        s.supportVisibility === 'all'
+          ? 'tips-only'
+          : s.supportVisibility === 'tips-only'
+          ? 'hidden'
+          : 'all';
+      const label =
+        next === 'tips-only'
+          ? 'Suportes: Só Pontas (troncos e travas ocultos — ideal p/ caçar ilhas!)'
+          : next === 'hidden'
+          ? 'Suportes: Ocultos'
+          : 'Suportes: Todos visíveis';
+      return { supportVisibility: next, statusMessage: label };
+    }),
 
   toggleAssemblyPreview: () =>
     set((s) => ({

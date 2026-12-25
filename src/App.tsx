@@ -183,6 +183,7 @@ export const App: React.FC = () => {
         state.setActiveTool(state.activeTool === 'lay-flat' ? 'select' : 'lay-flat');
       else if (k === 'b')
         state.setActiveTool(state.activeTool === 'block-support' ? 'select' : 'block-support');
+      else if (k === 'h') state.cycleSupportVisibility();
       else if (e.key === 'Delete' || e.key === 'Backspace') {
         if (state.selectedSupportIds.length > 0) {
           state.selectedSupportIds.forEach((id) => state.deleteSupportById(id));

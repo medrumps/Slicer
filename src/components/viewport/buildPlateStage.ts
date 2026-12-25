@@ -28,7 +28,8 @@ export function buildPlateStageGroup(
   selectedSupportIds: string[],
   selectedPaintRegions: number[],
   xrayMode: boolean,
-  clippingPlane: THREE.Plane | null
+  clippingPlane: THREE.Plane | null,
+  supportVisibility: 'all' | 'tips-only' | 'hidden' = 'all'
 ): PlateStageBuildResult {
   const group = new THREE.Group();
   group.position.set(offsetX, 0, 0);
@@ -287,6 +288,10 @@ export function buildPlateStageGroup(
   // Supports (Trunks, Branches, Tips, Mini-Supports, Cross-Bracing) — GPU InstancedMesh
   // Batches thousands of support struts/spheres into just 3 draw calls per plate for 60 FPS!
   const pickableSupports: THREE.Object3D[] = [];
+  if (supportVisibility === 'hidden') {
+    return { group, modelMeshes, pickableModels, pickableSupports, pickablePlateFloor: plateFloor };
+  }
+  const tipsOnly = supportVisibility === 'tips-only';
   const selectedSet = new Set(selectedSupportIds);
   const trunkMap = new Map(plate.trunks.map((t) => [t.id, t]));
 
@@ -300,7 +305,7 @@ export function buildPlateStageGroup(
     ...supportClipProps,
   });
 
-  if (plate.unifiedRaft && plate.trunks.length > 0) {
+  if (!tipsOnly && plate.unifiedRaft && plate.trunks.length > 0) {
     const raftGeo = buildUnifiedRaftGeometry(plate.trunks, plate.raftThicknessMm || 0.9);
     if (raftGeo) {
       const raftMesh = new THREE.Mesh(raftGeo, baseMat);
@@ -370,36 +375,38 @@ export function buildPlateStageGroup(
     sphereEntries.push({ matrix, color, supportId });
   };
 
-  for (const t of plate.trunks) {
-    const anySelected = t.supportIds.some((sid) => selectedSet.has(sid));
-    const col = anySelected ? COL_SELECTED : COL_TRUNK;
-    const primarySupportId = t.supportIds[0] ?? '';
+  if (!tipsOnly) {
+    for (const t of plate.trunks) {
+      const anySelected = t.supportIds.some((sid) => selectedSet.has(sid));
+      const col = anySelected ? COL_SELECTED : COL_TRUNK;
+      const primarySupportId = t.supportIds[0] ?? '';
 
-    if (!plate.unifiedRaft) {
+      if (!plate.unifiedRaft) {
+        pushStrut(
+          coneEntries,
+          [t.basePoint[0], 0, t.basePoint[2]],
+          [t.basePoint[0], t.baseHeight, t.basePoint[2]],
+          t.baseRadius,
+          anySelected ? COL_SELECTED : COL_BASE,
+          primarySupportId
+        );
+      }
+
       pushStrut(
-        coneEntries,
-        [t.basePoint[0], 0, t.basePoint[2]],
-        [t.basePoint[0], t.baseHeight, t.basePoint[2]],
-        t.baseRadius,
-        anySelected ? COL_SELECTED : COL_BASE,
+        cylEntries,
+        [
+          t.basePoint[0],
+          plate.unifiedRaft ? (plate.raftThicknessMm || 0.9) * 0.8 : t.baseHeight,
+          t.basePoint[2],
+        ],
+        t.topPoint,
+        t.radius * 1.04,
+        col,
         primarySupportId
       );
+
+      pushSphere(t.topPoint, t.radius * 1.12, col, primarySupportId);
     }
-
-    pushStrut(
-      cylEntries,
-      [
-        t.basePoint[0],
-        plate.unifiedRaft ? (plate.raftThicknessMm || 0.9) * 0.8 : t.baseHeight,
-        t.basePoint[2],
-      ],
-      t.topPoint,
-      t.radius * 1.04,
-      col,
-      primarySupportId
-    );
-
-    pushSphere(t.topPoint, t.radius * 1.12, col, primarySupportId);
   }
 
   for (const s of plate.supports) {
@@ -418,7 +425,9 @@ export function buildPlateStageGroup(
     ];
 
     pushStrut(coneEntries, s.tipEndPoint, embeddedContact, s.branchRadius, tipCol, s.id);
-    pushSphere(embeddedContact, s.tipRadius * 1.1, tipCol, s.id);
+    pushSphere(embeddedContact, s.tipRadius * (tipsOnly ? 1.45 : 1.1), tipCol, s.id);
+    if (tipsOnly) continue;
+
     pushSphere(
       s.tipEndPoint,
       s.branchRadius * 1.02,
@@ -451,8 +460,10 @@ export function buildPlateStageGroup(
     }
   }
 
-  for (const b of plate.braces) {
-    pushStrut(cylEntries, b.start, b.end, b.radius, COL_BRACE, '');
+  if (!tipsOnly) {
+    for (const b of plate.braces) {
+      pushStrut(cylEntries, b.start, b.end, b.radius, COL_BRACE, '');
+    }
   }
 
   const buildInstancedBatch = (

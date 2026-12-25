@@ -28,6 +28,7 @@ export const Viewport3D: React.FC = () => {
   const measurePoints = useSlicerStore((s) => s.measurePoints);
   const showOverhangHeatmap = useSlicerStore((s) => s.showOverhangHeatmap);
   const showBuildVolume = useSlicerStore((s) => s.showBuildVolume);
+  const supportVisibility = useSlicerStore((s) => s.supportVisibility);
   const assemblyPreview = useSlicerStore((s) => s.assemblyPreview);
   const assemblyRotateX90 = useSlicerStore((s) => s.assemblyRotateX90);
   const xrayMode = useSlicerStore((s) => s.xrayMode);
@@ -650,7 +651,8 @@ export const Viewport3D: React.FC = () => {
         isActive ? selectedSupportIds : [],
         selectedPaintRegions,
         xrayMode,
-        clippingPlane
+        clippingPlane,
+        supportVisibility
       );
       content.add(built.group);
       allModels.push(...built.pickableModels);
@@ -711,6 +713,7 @@ export const Viewport3D: React.FC = () => {
     measurePoints,
     showOverhangHeatmap,
     showBuildVolume,
+    supportVisibility,
     assemblyPreview,
     assemblyRotateX90,
     xrayMode,
