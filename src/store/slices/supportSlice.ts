@@ -150,6 +150,10 @@ export const createSupportSlice: StateCreator<
         nextSupports = plate.supports.map((x) =>
           x.id === supportId ? { ...x, tipEndPoint: clamped } : x
         );
+      } else if ((part === 'trunk' || part === 'base') && (sup.isMiniSupport || sup.trunkId === 'mini')) {
+        nextSupports = plate.supports.map((x) =>
+          x.id === supportId ? { ...x, miniAnchorPoint: clamped } : x
+        );
       } else if (part === 'trunk' && sup.trunkId !== 'mini') {
         nextTrunks = plate.trunks.map((t) =>
           t.id === sup.trunkId

@@ -148,8 +148,9 @@ export const Viewport3D: React.FC = () => {
       if (obj.userData?.kind === 'support-node') {
         const sid = obj.userData.supportId as string | undefined;
         const part = obj.userData.part as SupportSection | undefined;
+        const isMini = Boolean(obj.userData.isMini);
         if (sid && part) {
-          if (part === 'base') obj.position.y = 0;
+          if (part === 'base' && !isMini) obj.position.y = 0;
           else if (obj.position.y < 0.15) obj.position.y = 0.15;
           useSlicerStore
             .getState()
@@ -970,9 +971,12 @@ export const Viewport3D: React.FC = () => {
       const sup = activePl?.supports.find((s) => s.id === selectedSupportIds[0]);
       if (sup) {
         const trk = activePl?.trunks.find((t) => t.id === sup.trunkId);
+        const isMini = Boolean(sup.isMiniSupport || sup.trunkId === 'mini');
         let targetPos: Vec3 = sup.tipEndPoint;
         if (activeSupportSection === 'tip') targetPos = sup.contactPoint;
         else if (activeSupportSection === 'branch') targetPos = sup.tipEndPoint;
+        else if ((activeSupportSection === 'base' || activeSupportSection === 'trunk') && isMini && sup.miniAnchorPoint)
+          targetPos = sup.miniAnchorPoint;
         else if (activeSupportSection === 'trunk' && trk) targetPos = trk.topPoint;
         else if (activeSupportSection === 'base' && trk) targetPos = trk.basePoint;
 
@@ -980,6 +984,7 @@ export const Viewport3D: React.FC = () => {
           kind: 'support-node',
           supportId: sup.id,
           part: activeSupportSection,
+          isMini,
         };
         if (!transform.dragging) {
           nodeHelper.position.set(targetPos[0], targetPos[1], targetPos[2]);

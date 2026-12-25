@@ -478,6 +478,13 @@ export function buildPlateSupportsGroup(
         s.id,
         'branch'
       );
+      pushSphere(
+        s.miniAnchorPoint,
+        Math.max(s.tipRadius * 1.3, s.branchRadius * 0.95),
+        pickSelColor(isSel, 'base', COL_MINI),
+        s.id,
+        'base'
+      );
       continue;
     }
 
