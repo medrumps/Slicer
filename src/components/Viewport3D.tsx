@@ -170,12 +170,24 @@ export const Viewport3D: React.FC = () => {
     scene.add(contentGroup);
     contentGroupRef.current = contentGroup;
 
-    // Interactive 3D tool cursors (Ghost Support, Delete Ring, Paint Brush)
+    // Interactive 3D tool cursors (Precision Ghost Support Reticle, Delete Ring, Paint Brush)
     const ghostGroup = new THREE.Group();
     ghostGroup.visible = false;
+    // Tiny true-to-scale contact dot (never blocks fine details when zoomed in!)
     const ghostTip = new THREE.Mesh(
-      new THREE.SphereGeometry(0.65, 12, 10),
-      new THREE.MeshBasicMaterial({ color: '#34d399', transparent: true, opacity: 0.9 })
+      new THREE.SphereGeometry(1, 10, 8),
+      new THREE.MeshBasicMaterial({ color: '#34d399', transparent: true, opacity: 0.65 })
+    );
+    // Hollow surface-aligned aim ring so the exact click point remains 100% visible
+    const ghostAimRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.75, 1.0, 24),
+      new THREE.MeshBasicMaterial({
+        color: '#34d399',
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.78,
+        depthWrite: false,
+      })
     );
     const ghostLineGeo = new THREE.BufferGeometry().setFromPoints([
       new THREE.Vector3(0, 0, 0),
@@ -183,7 +195,7 @@ export const Viewport3D: React.FC = () => {
     ]);
     const ghostLine = new THREE.Line(
       ghostLineGeo,
-      new THREE.LineBasicMaterial({ color: '#34d399', transparent: true, opacity: 0.85 })
+      new THREE.LineBasicMaterial({ color: '#34d399', transparent: true, opacity: 0.55 })
     );
     const ghostBaseRing = new THREE.Mesh(
       new THREE.RingGeometry(0.9, 1.4, 20),
@@ -195,7 +207,7 @@ export const Viewport3D: React.FC = () => {
       })
     );
     ghostBaseRing.rotation.x = -Math.PI / 2;
-    ghostGroup.add(ghostTip, ghostLine, ghostBaseRing);
+    ghostGroup.add(ghostTip, ghostAimRing, ghostLine, ghostBaseRing);
     scene.add(ghostGroup);
 
     const deleteRing = new THREE.Mesh(
@@ -280,21 +292,39 @@ export const Viewport3D: React.FC = () => {
           .intersectObjects(pickablesRef.current.models, false)
           .filter((h) => clipY === null || h.point.y <= clipY + 0.05);
         if (hits.length > 0) {
-          const pt = hits[0].point;
-          const ghostColor = state.activeTool === 'add-micro-support' ? '#a3e635' : '#34d399';
+          const hit = hits[0];
+          const pt = hit.point;
+          const isMicro = state.activeTool === 'add-micro-support';
+          const ghostColor = isMicro ? '#a3e635' : '#34d399';
+          const dotRadius = isMicro
+            ? 0.08
+            : Math.max(0.1, Math.min(0.2, (state.supportSettings.tipDiameterMm || 0.35) * 0.45));
+          const ringRadius = isMicro ? 0.32 : Math.max(0.45, dotRadius * 2.8);
+
           (ghostTip.material as THREE.MeshBasicMaterial).color.set(ghostColor);
+          (ghostAimRing.material as THREE.MeshBasicMaterial).color.set(ghostColor);
           (ghostLine.material as THREE.LineBasicMaterial).color.set(ghostColor);
           ghostGroup.visible = true;
           ghostTip.position.copy(pt);
+          ghostTip.scale.setScalar(dotRadius);
+
+          // Align hollow aim ring flat against the surface normal
+          const normVec = hit.face
+            ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld).normalize()
+            : new THREE.Vector3(0, 1, 0);
+          ghostAimRing.position.copy(pt).addScaledVector(normVec, 0.03);
+          ghostAimRing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normVec);
+          ghostAimRing.scale.setScalar(ringRadius);
+
           ghostLineGeo.setFromPoints([
             pt,
             new THREE.Vector3(
               pt.x,
-              state.activeTool === 'add-micro-support' ? Math.max(0.1, pt.y - 6) : 0.1,
+              isMicro ? Math.max(0.1, pt.y - 6) : 0.1,
               pt.z
             ),
           ]);
-          ghostBaseRing.visible = state.activeTool === 'add-support';
+          ghostBaseRing.visible = !isMicro;
           ghostBaseRing.position.set(pt.x, 0.15, pt.z);
         } else {
           ghostGroup.visible = false;
