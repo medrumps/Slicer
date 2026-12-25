@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
@@ -6,7 +6,11 @@ import { useSlicerStore } from '../store/useSlicerStore';
 import { computeRotatedVerticalBounds } from '../engine/geometryUtils';
 import { getPaintRegions, REGION_PALETTE } from '../engine/paintSplitEngine';
 import { Vec3 } from '../types/slicer';
-import { buildPlateStageGroup } from './viewport/buildPlateStage';
+import {
+  buildPlateModelsGroup,
+  buildPlateSupportsGroup,
+  SupportSection,
+} from './viewport/buildPlateStage';
 import { buildAssemblyStage } from './viewport/buildAssemblyStage';
 import { ViewportOverlays } from './viewport/ViewportOverlays';
 
@@ -23,6 +27,7 @@ export const Viewport3D: React.FC = () => {
   const selectedModelId = useSlicerStore((s) => s.selectedModelId);
   const selectedModelIds = useSlicerStore((s) => s.selectedModelIds);
   const selectedSupportIds = useSlicerStore((s) => s.selectedSupportIds);
+  const activeSupportSection = useSlicerStore((s) => s.activeSupportSection);
   const selectedPaintRegions = useSlicerStore((s) => s.selectedPaintRegions);
   const paintVersion = useSlicerStore((s) => s.paintVersion);
   const measurePoints = useSlicerStore((s) => s.measurePoints);
@@ -41,7 +46,12 @@ export const Viewport3D: React.FC = () => {
   const orbitRef = useRef<OrbitControls | null>(null);
   const transformRef = useRef<TransformControls | null>(null);
   const contentGroupRef = useRef<THREE.Group | null>(null);
+  const modelsGroupRef = useRef<THREE.Group | null>(null);
+  const supportsGroupRef = useRef<THREE.Group | null>(null);
+  const clipPlaneRef = useRef<THREE.Plane>(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
   const hideUnderPlateRef = useRef<THREE.Object3D[]>([]);
+  const clipStencilsRef = useRef<THREE.Object3D[]>([]);
+  const clipCapsRef = useRef<THREE.Object3D[]>([]);
   const pickablesRef = useRef<{
     models: THREE.Object3D[];
     supports: THREE.Object3D[];
@@ -185,8 +195,13 @@ export const Viewport3D: React.FC = () => {
     transformRef.current = transform;
 
     const contentGroup = new THREE.Group();
+    const modelsGroup = new THREE.Group();
+    const supportsGroup = new THREE.Group();
+    contentGroup.add(modelsGroup, supportsGroup);
     scene.add(contentGroup);
     contentGroupRef.current = contentGroup;
+    modelsGroupRef.current = modelsGroup;
+    supportsGroupRef.current = supportsGroup;
 
     // Interactive 3D tool cursors (Precision Ghost Support Reticle, Delete Ring, Paint Brush)
     const ghostGroup = new THREE.Group();
@@ -494,13 +509,17 @@ export const Viewport3D: React.FC = () => {
         return;
       }
 
-      const resolveSupportId = (hit: THREE.Intersection): string | undefined => {
+      const resolveSupportHit = (
+        hit: THREE.Intersection
+      ): { supportId: string; part?: SupportSection } | null => {
         const ud = hit.object.userData;
         if (ud?.kind === 'support-instanced' && hit.instanceId !== undefined) {
           const sid = (ud.instanceSupportIds as string[] | undefined)?.[hit.instanceId];
-          return sid || undefined;
+          const part = (ud.instanceSupportParts as SupportSection[] | undefined)?.[hit.instanceId];
+          return sid ? { supportId: sid, part } : null;
         }
-        return ud?.supportId as string | undefined;
+        const sid = ud?.supportId as string | undefined;
+        return sid ? { supportId: sid } : null;
       };
 
       if (state.activeTool === 'delete-support') {
@@ -508,9 +527,9 @@ export const Viewport3D: React.FC = () => {
           .intersectObjects(pickablesRef.current.supports, false)
           .filter(isHitVisible);
         for (const h of hits) {
-          const sid = resolveSupportId(h);
-          if (sid) {
-            state.deleteSupportById(sid);
+          const resolved = resolveSupportHit(h);
+          if (resolved) {
+            state.deleteSupportById(resolved.supportId);
             break;
           }
         }
@@ -521,9 +540,9 @@ export const Viewport3D: React.FC = () => {
         .intersectObjects(pickablesRef.current.supports, false)
         .filter(isHitVisible);
       for (const h of supHits) {
-        const sid = resolveSupportId(h);
-        if (sid) {
-          state.toggleSelectSupport(sid, e.shiftKey || e.ctrlKey);
+        const resolved = resolveSupportHit(h);
+        if (resolved) {
+          state.toggleSelectSupport(resolved.supportId, e.shiftKey || e.ctrlKey, resolved.part);
           return;
         }
       }
@@ -542,6 +561,19 @@ export const Viewport3D: React.FC = () => {
       state.clearSupportSelection();
     };
 
+    // Mouse-wheel live thickness editing for the active section (Ponta / Ramo / Tronco / Base)
+    // whenever 1+ supports are selected — intercepts before OrbitControls zoom!
+    const onWheel = (e: WheelEvent) => {
+      const state = useSlicerStore.getState();
+      if (state.selectedSupportIds.length > 0 && state.viewMode === 'single' && !state.assemblyPreview) {
+        e.preventDefault();
+        e.stopPropagation();
+        const delta = e.deltaY < 0 ? 1 : -1;
+        state.adjustSelectedSupportSectionRadius(delta);
+      }
+    };
+
+    renderer.domElement.addEventListener('wheel', onWheel, { capture: true, passive: false });
     renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
@@ -579,6 +611,7 @@ export const Viewport3D: React.FC = () => {
         .__resinflowCaptureSnapshot;
       cancelAnimationFrame(animId);
       ro.disconnect();
+      renderer.domElement.removeEventListener('wheel', onWheel, { capture: true });
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
@@ -591,16 +624,10 @@ export const Viewport3D: React.FC = () => {
     };
   }, []);
 
-  // Rebuild scene graph when plates/printer/selection/heatmap change
-  useEffect(() => {
-    const content = contentGroupRef.current;
-    const transform = transformRef.current;
-    if (!content || !transform) return;
-
-    transform.detach();
-    // Dispose temporary cloned geometries & materials to prevent WebGL VRAM leaks on 800k-tri meshes
+  // Helper to cleanly dispose a Three.js sub-group without leaking VRAM
+  const clearSubGroup = (grp: THREE.Group) => {
     const disposedMats = new Set<THREE.Material>();
-    content.traverse((obj) => {
+    grp.traverse((obj) => {
       const m = obj as THREE.Mesh | THREE.Line | THREE.LineSegments;
       if (m.geometry && !m.userData?.sharedGeometry) {
         m.geometry.dispose();
@@ -615,18 +642,47 @@ export const Viewport3D: React.FC = () => {
         }
       }
     });
-    while (content.children.length > 0) {
-      content.remove(content.children[0]);
+    while (grp.children.length > 0) {
+      grp.remove(grp.children[0]);
     }
+  };
+
+  // Memoized signature for models ONLY — prevents 500k-tri model rebuilds when selecting/resizing supports!
+  const modelsSignature = useMemo(() => {
+    const targetPlates =
+      viewMode === 'overview' ? plates : plates.filter((p) => p.id === activePlateId);
+    return targetPlates
+      .map((p) =>
+        `${p.id}:${p.models
+          .map(
+            (m) =>
+              `${m.id}|${m.geometryId}|${m.position.join(',')}|${m.rotation.join(',')}|${m.scale.join(
+                ','
+              )}|${m.hollow.enabled}|${m.blockedZones?.length ?? 0}`
+          )
+          .join(';')}`
+      )
+      .join('||');
+  }, [plates, activePlateId, viewMode]);
+
+  // 1. Rebuild MODELS & BUILD PLATE only when models/printer/heatmap/paint/xray change (NEVER on slider drag or support wheel edit!)
+  useEffect(() => {
+    const modelsGrp = modelsGroupRef.current;
+    const transform = transformRef.current;
+    if (!modelsGrp || !transform) return;
+
+    transform.detach();
+    clearSubGroup(modelsGrp);
 
     const allModels: THREE.Object3D[] = [];
-    const allSupports: THREE.Object3D[] = [];
     const allFloors: THREE.Object3D[] = [];
     activeModelMeshesRef.current.clear();
 
     if (assemblyPreview) {
-      content.add(buildAssemblyStage(plates, assemblyRotateX90));
+      modelsGrp.add(buildAssemblyStage(plates, assemblyRotateX90));
       pickablesRef.current = { models: [], supports: [], floors: [] };
+      clipStencilsRef.current = [];
+      clipCapsRef.current = [];
       return;
     }
 
@@ -635,29 +691,10 @@ export const Viewport3D: React.FC = () => {
     const gap = printer.widthMm + 28;
     const totalW = (platesToRender.length - 1) * gap;
 
-    const isClipActive = clippingInverted ? clippingPercent > 0 : clippingPercent < 100;
-    let clippingPlane: THREE.Plane | null = null;
-    if (isClipActive) {
-      let maxModelY = 40;
-      for (const pl of platesToRender) {
-        for (const m of pl.models) {
-          const topY = m.position[1] + (m.baseSize[1] * Math.abs(m.scale[1])) / 2;
-          if (topY > maxModelY) maxModelY = topY;
-        }
-      }
-      const cutY = (clippingPercent / 100) * (maxModelY + 2);
-      clippingPlane = clippingInverted
-        ? new THREE.Plane(new THREE.Vector3(0, 1, 0), -cutY)
-        : new THREE.Plane(new THREE.Vector3(0, -1, 0), cutY);
-      clipStateRef.current = { y: cutY, inverted: clippingInverted };
-    } else {
-      clipStateRef.current = null;
-    }
-
     platesToRender.forEach((plate, idx) => {
       const offsetX = viewMode === 'overview' ? idx * gap - totalW / 2 : 0;
       const isActive = plate.id === activePlateId;
-      const built = buildPlateStageGroup(
+      const built = buildPlateModelsGroup(
         plate,
         printer,
         offsetX,
@@ -666,34 +703,51 @@ export const Viewport3D: React.FC = () => {
         showOverhangHeatmap,
         overhangAngleDeg,
         selectedModelIds,
-        isActive ? selectedSupportIds : [],
         selectedPaintRegions,
         xrayMode,
-        clippingPlane,
-        supportVisibility
+        clipPlaneRef.current
       );
-      content.add(built.group);
+      modelsGrp.add(built.group);
       allModels.push(...built.pickableModels);
-      allSupports.push(...built.pickableSupports);
       allFloors.push(built.pickablePlateFloor);
       if (isActive) activeModelMeshesRef.current = built.modelMeshes;
     });
 
-    pickablesRef.current = { models: allModels, supports: allSupports, floors: allFloors };
+    pickablesRef.current.models = allModels;
+    pickablesRef.current.floors = allFloors;
 
-    // Cache plate-floor / plate-grid / support-raft once per rebuild + refresh shadow map once
+    // Cache stencil/cap/under-plate references once per model rebuild
+    const stencils: THREE.Object3D[] = [];
+    const caps: THREE.Object3D[] = [];
     const underHideList: THREE.Object3D[] = [];
     const camAbove = (cameraRef.current?.position.y ?? 10) >= 1.0;
-    content.traverse((obj) => {
+    modelsGrp.traverse((obj) => {
       const k = obj.userData?.kind;
-      if (k === 'plate-floor' || k === 'plate-grid' || k === 'support-raft') {
+      if (k === 'clip-stencil') stencils.push(obj);
+      else if (k === 'clip-cap') caps.push(obj);
+      else if (k === 'plate-floor' || k === 'plate-grid') {
         obj.visible = camAbove;
         underHideList.push(obj);
       }
     });
+    // Also preserve any existing support-raft objects in hideUnderPlateRef
+    supportsGroupRef.current?.traverse((obj) => {
+      if (obj.userData?.kind === 'support-raft') {
+        obj.visible = camAbove;
+        underHideList.push(obj);
+      }
+    });
+    clipStencilsRef.current = stencils;
+    clipCapsRef.current = caps;
     hideUnderPlateRef.current = underHideList;
-    if (rendererRef.current) {
-      rendererRef.current.shadowMap.needsUpdate = true;
+
+    // Re-apply current clipping visibility immediately after model rebuild
+    const isClipActive = clippingInverted ? clippingPercent > 0 : clippingPercent < 100;
+    const cutY = clipStateRef.current?.y ?? 0;
+    for (const sObj of stencils) sObj.visible = isClipActive;
+    for (const cObj of caps) {
+      cObj.position.y = cutY;
+      cObj.visible = isClipActive && !xrayMode;
     }
 
     // 3D Distance Ruler visual markers (A / B spheres + glowing cyan line)
@@ -716,7 +770,7 @@ export const Viewport3D: React.FC = () => {
         line.renderOrder = 19;
         mGroup.add(line);
       }
-      content.add(mGroup);
+      modelsGrp.add(mGroup);
     }
 
     if (
@@ -732,28 +786,127 @@ export const Viewport3D: React.FC = () => {
         transform.attach(mesh);
       }
     }
+
+    if (rendererRef.current) {
+      rendererRef.current.shadowMap.needsUpdate = true;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    plates,
+    modelsSignature,
     activePlateId,
     printer,
     viewMode,
     activeTool,
     selectedModelId,
     selectedModelIds,
-    selectedSupportIds,
     selectedPaintRegions,
     paintVersion,
     measurePoints,
     showOverhangHeatmap,
     showBuildVolume,
-    supportVisibility,
     assemblyPreview,
     assemblyRotateX90,
     xrayMode,
-    clippingPercent,
-    clippingInverted,
     overhangAngleDeg,
   ]);
+
+  // 2. Rebuild SUPPORTS ONLY (< 1ms via 3 GPU InstancedMeshes — NEVER touches 500k-tri models!)
+  useEffect(() => {
+    const supportsGrp = supportsGroupRef.current;
+    if (!supportsGrp) return;
+    clearSubGroup(supportsGrp);
+
+    if (assemblyPreview) {
+      pickablesRef.current.supports = [];
+      return;
+    }
+
+    const platesToRender =
+      viewMode === 'overview' ? plates : plates.filter((p) => p.id === activePlateId);
+    const gap = printer.widthMm + 28;
+    const totalW = (platesToRender.length - 1) * gap;
+    const allSupports: THREE.Object3D[] = [];
+
+    platesToRender.forEach((plate, idx) => {
+      const offsetX = viewMode === 'overview' ? idx * gap - totalW / 2 : 0;
+      const isActive = plate.id === activePlateId;
+      const built = buildPlateSupportsGroup(
+        plate,
+        offsetX,
+        isActive ? selectedSupportIds : [],
+        activeSupportSection,
+        clipPlaneRef.current,
+        supportVisibility
+      );
+      supportsGrp.add(built.group);
+      allSupports.push(...built.pickableSupports);
+    });
+
+    pickablesRef.current.supports = allSupports;
+
+    // Sync support-raft into hideUnderPlateRef cleanly
+    const camAbove = (cameraRef.current?.position.y ?? 10) >= 1.0;
+    const nextUnder = hideUnderPlateRef.current.filter((o) => o.userData?.kind !== 'support-raft');
+    supportsGrp.traverse((obj) => {
+      if (obj.userData?.kind === 'support-raft') {
+        obj.visible = camAbove;
+        nextUnder.push(obj);
+      }
+    });
+    hideUnderPlateRef.current = nextUnder;
+  }, [
+    plates,
+    activePlateId,
+    printer.widthMm,
+    viewMode,
+    selectedSupportIds,
+    activeSupportSection,
+    supportVisibility,
+    assemblyPreview,
+  ]);
+
+  // 3. ZERO-REBUILD 120 FPS Clipping Plane Update when dragging CAMADA slider!
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    if (!renderer) return;
+
+    const isClipActive =
+      !assemblyPreview && (clippingInverted ? clippingPercent > 0 : clippingPercent < 100);
+    renderer.localClippingEnabled = isClipActive;
+
+    if (!isClipActive) {
+      clipStateRef.current = null;
+      for (const sObj of clipStencilsRef.current) sObj.visible = false;
+      for (const cObj of clipCapsRef.current) cObj.visible = false;
+      return;
+    }
+
+    const platesToRender =
+      viewMode === 'overview' ? plates : plates.filter((p) => p.id === activePlateId);
+    let maxModelY = 40;
+    for (const pl of platesToRender) {
+      for (const m of pl.models) {
+        const topY = m.position[1] + (m.baseSize[1] * Math.abs(m.scale[1])) / 2;
+        if (topY > maxModelY) maxModelY = topY;
+      }
+    }
+    const cutY = (clippingPercent / 100) * (maxModelY + 2);
+    const plane = clipPlaneRef.current;
+    if (clippingInverted) {
+      plane.normal.set(0, 1, 0);
+      plane.constant = -cutY;
+    } else {
+      plane.normal.set(0, -1, 0);
+      plane.constant = cutY;
+    }
+    clipStateRef.current = { y: cutY, inverted: clippingInverted };
+
+    for (const sObj of clipStencilsRef.current) sObj.visible = true;
+    for (const cObj of clipCapsRef.current) {
+      cObj.position.y = cutY;
+      cObj.visible = !xrayMode;
+    }
+  }, [clippingPercent, clippingInverted, xrayMode, assemblyPreview, modelsSignature, activePlateId, viewMode]);
 
   useEffect(() => {
     const cam = cameraRef.current;

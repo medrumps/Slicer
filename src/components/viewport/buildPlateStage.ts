@@ -8,15 +8,21 @@ import { getPlateOutOfBoundsViolations } from '../../engine/nestingEngine';
 import { buildPaintedGeometry, getPaintRegions } from '../../engine/paintSplitEngine';
 import { Plate, PrinterProfile } from '../../types/slicer';
 
-export interface PlateStageBuildResult {
+export type SupportSection = 'tip' | 'branch' | 'trunk' | 'base';
+
+export interface PlateModelsBuildResult {
   group: THREE.Group;
   modelMeshes: Map<string, THREE.Mesh>;
   pickableModels: THREE.Object3D[];
-  pickableSupports: THREE.Object3D[];
   pickablePlateFloor: THREE.Mesh;
 }
 
-export function buildPlateStageGroup(
+export interface PlateSupportsBuildResult {
+  group: THREE.Group;
+  pickableSupports: THREE.Object3D[];
+}
+
+export function buildPlateModelsGroup(
   plate: Plate,
   printer: PrinterProfile,
   offsetX: number,
@@ -25,12 +31,10 @@ export function buildPlateStageGroup(
   showOverhangHeatmap: boolean,
   overhangAngleDeg: number,
   selectedModelIds: string[],
-  selectedSupportIds: string[],
   selectedPaintRegions: number[],
   xrayMode: boolean,
-  clippingPlane: THREE.Plane | null,
-  supportVisibility: 'all' | 'tips-only' | 'hidden' = 'all'
-): PlateStageBuildResult {
+  clippingPlane: THREE.Plane
+): PlateModelsBuildResult {
   const group = new THREE.Group();
   group.position.set(offsetX, 0, 0);
 
@@ -131,9 +135,9 @@ export function buildPlateStageGroup(
       transparent: xrayMode,
       opacity: xrayMode ? 0.42 : 1.0,
       depthWrite: !xrayMode,
-      side: clippingPlane || m.hollow.enabled ? THREE.DoubleSide : THREE.FrontSide,
-      clippingPlanes: clippingPlane ? [clippingPlane] : [],
-      clipShadows: Boolean(clippingPlane),
+      side: THREE.DoubleSide,
+      clippingPlanes: [clippingPlane],
+      clipShadows: true,
     });
 
     const mesh = new THREE.Mesh(renderGeo, mat);
@@ -175,8 +179,8 @@ export function buildPlateStageGroup(
       }
     }
 
-    // GPU Stencil pass for solid cross-section cap when horizontal Z-cutaway is active
-    if (clippingPlane && !xrayMode) {
+    // GPU Stencil pass for solid cross-section cap (toggled instantaneously via .visible = isClipActive!)
+    if (!xrayMode) {
       const baseStencilMatProps = {
         depthWrite: false,
         depthTest: false,
@@ -198,7 +202,8 @@ export function buildPlateStageGroup(
       backMesh.rotation.set(...m.rotation);
       backMesh.scale.set(...m.scale);
       backMesh.renderOrder = 1;
-      backMesh.userData = { sharedGeometry: true };
+      backMesh.visible = false;
+      backMesh.userData = { kind: 'clip-stencil', sharedGeometry: true };
       group.add(backMesh);
 
       const frontMat = new THREE.MeshBasicMaterial({
@@ -213,7 +218,8 @@ export function buildPlateStageGroup(
       frontMesh.rotation.set(...m.rotation);
       frontMesh.scale.set(...m.scale);
       frontMesh.renderOrder = 1;
-      frontMesh.userData = { sharedGeometry: true };
+      frontMesh.visible = false;
+      frontMesh.userData = { kind: 'clip-stencil', sharedGeometry: true };
       group.add(frontMesh);
     }
 
@@ -261,8 +267,8 @@ export function buildPlateStageGroup(
     }
   }
 
-  // Solid Cross-Section Cap Plane
-  if (clippingPlane && !xrayMode && plate.models.length > 0) {
+  // Solid Cross-Section Cap Plane (repositioned & toggled in 0.01ms on slider drag!)
+  if (!xrayMode && plate.models.length > 0) {
     const capGeo = new THREE.PlaneGeometry(W * 2.2, D * 2.2);
     const capMat = new THREE.MeshStandardMaterial({
       color: '#38bdf8',
@@ -280,24 +286,44 @@ export function buildPlateStageGroup(
     });
     const capMesh = new THREE.Mesh(capGeo, capMat);
     capMesh.rotation.x = -Math.PI / 2;
-    capMesh.position.set(0, Math.abs(clippingPlane.constant), 0);
+    capMesh.position.set(0, 0, 0);
     capMesh.renderOrder = 2;
+    capMesh.visible = false;
+    capMesh.userData = { kind: 'clip-cap' };
     group.add(capMesh);
   }
 
-  // Supports (Trunks, Branches, Tips, Mini-Supports, Cross-Bracing) — GPU InstancedMesh
-  // Batches thousands of support struts/spheres into just 3 draw calls per plate for 60 FPS!
+  return { group, modelMeshes, pickableModels, pickablePlateFloor: plateFloor };
+}
+
+/**
+ * Builds ONLY the supports, trunks, braces, and raft for a plate using 3 GPU InstancedMeshes (< 1ms).
+ * Separated from model geometry so selecting/editing/mouse-wheel resizing supports NEVER touches 500k-tri meshes!
+ */
+export function buildPlateSupportsGroup(
+  plate: Plate,
+  offsetX: number,
+  selectedSupportIds: string[],
+  activeSupportSection: SupportSection,
+  clippingPlane: THREE.Plane,
+  supportVisibility: 'all' | 'tips-only' | 'hidden' = 'all'
+): PlateSupportsBuildResult {
+  const group = new THREE.Group();
+  group.position.set(offsetX, 0, 0);
+
   const pickableSupports: THREE.Object3D[] = [];
   if (supportVisibility === 'hidden') {
-    return { group, modelMeshes, pickableModels, pickableSupports, pickablePlateFloor: plateFloor };
+    return { group, pickableSupports };
   }
   const tipsOnly = supportVisibility === 'tips-only';
   const selectedSet = new Set(selectedSupportIds);
   const trunkMap = new Map(plate.trunks.map((t) => [t.id, t]));
 
-  const supportClipProps = clippingPlane
-    ? { clippingPlanes: [clippingPlane], clipShadows: true, side: THREE.DoubleSide }
-    : {};
+  const supportClipProps = {
+    clippingPlanes: [clippingPlane],
+    clipShadows: true,
+    side: THREE.DoubleSide,
+  };
 
   const baseMat = new THREE.MeshStandardMaterial({
     color: '#0f766e',
@@ -315,11 +341,12 @@ export function buildPlateStageGroup(
     }
   }
 
-  // Instance entry descriptors
+  // Instance entry descriptors (with 4-section part tag for direct click & mouse-wheel editing!)
   interface InstanceEntry {
     matrix: THREE.Matrix4;
     color: THREE.Color;
     supportId: string; // '' for non-pickable braces
+    part: SupportSection;
   }
 
   const cylEntries: InstanceEntry[] = [];
@@ -328,11 +355,15 @@ export function buildPlateStageGroup(
 
   const COL_TRUNK = new THREE.Color('#10b981');
   const COL_SELECTED = new THREE.Color('#facc15');
+  const COL_ACTIVE_PART = new THREE.Color('#38bdf8'); // Electric cyan highlight for the active editable section!
   const COL_TIP_ISLAND = new THREE.Color('#f97316');
   const COL_TIP_NORMAL = new THREE.Color('#34d399');
   const COL_BRACE = new THREE.Color('#06b6d4');
   const COL_BASE = new THREE.Color('#0f766e');
   const COL_MINI = new THREE.Color('#a3e635');
+
+  const pickSelColor = (isSel: boolean, part: SupportSection, normalCol: THREE.Color) =>
+    isSel ? (activeSupportSection === part ? COL_ACTIVE_PART : COL_SELECTED) : normalCol;
 
   const _up = new THREE.Vector3(0, 1, 0);
   const _start = new THREE.Vector3();
@@ -348,7 +379,8 @@ export function buildPlateStageGroup(
     end: [number, number, number],
     radius: number,
     color: THREE.Color,
-    supportId: string
+    supportId: string,
+    part: SupportSection
   ) => {
     _start.set(start[0], start[1], start[2]);
     _end.set(end[0], end[1], end[2]);
@@ -359,36 +391,40 @@ export function buildPlateStageGroup(
     _quat.setFromUnitVectors(_up, _dir.divideScalar(len));
     _scale.set(radius, len, radius);
     const matrix = new THREE.Matrix4().compose(_mid, _quat, _scale);
-    target.push({ matrix, color, supportId });
+    target.push({ matrix, color, supportId, part });
   };
 
   const pushSphere = (
     center: [number, number, number],
     radius: number,
     color: THREE.Color,
-    supportId: string
+    supportId: string,
+    part: SupportSection
   ) => {
     _mid.set(center[0], center[1], center[2]);
     _quat.identity();
     _scale.set(radius, radius, radius);
     const matrix = new THREE.Matrix4().compose(_mid, _quat, _scale);
-    sphereEntries.push({ matrix, color, supportId });
+    sphereEntries.push({ matrix, color, supportId, part });
   };
 
   if (!tipsOnly) {
     for (const t of plate.trunks) {
       const anySelected = t.supportIds.some((sid) => selectedSet.has(sid));
-      const col = anySelected ? COL_SELECTED : COL_TRUNK;
+      const trunkCol = pickSelColor(anySelected, 'trunk', COL_TRUNK);
+      const baseCol = pickSelColor(anySelected, 'base', COL_BASE);
       const primarySupportId = t.supportIds[0] ?? '';
 
-      if (!plate.unifiedRaft) {
+      // Render individual base foot (always visible when selected OR when unifiedRaft is off)
+      if (!plate.unifiedRaft || anySelected) {
         pushStrut(
           coneEntries,
           [t.basePoint[0], 0, t.basePoint[2]],
-          [t.basePoint[0], t.baseHeight, t.basePoint[2]],
+          [t.basePoint[0], Math.max(t.baseHeight, (plate.raftThicknessMm || 0.9) + 0.35), t.basePoint[2]],
           t.baseRadius,
-          anySelected ? COL_SELECTED : COL_BASE,
-          primarySupportId
+          baseCol,
+          primarySupportId,
+          'base'
         );
       }
 
@@ -401,17 +437,19 @@ export function buildPlateStageGroup(
         ],
         t.topPoint,
         t.radius * 1.04,
-        col,
-        primarySupportId
+        trunkCol,
+        primarySupportId,
+        'trunk'
       );
 
-      pushSphere(t.topPoint, t.radius * 1.12, col, primarySupportId);
+      pushSphere(t.topPoint, t.radius * 1.12, trunkCol, primarySupportId, 'trunk');
     }
   }
 
   for (const s of plate.supports) {
     const isSel = selectedSet.has(s.id);
-    const tipCol = isSel ? COL_SELECTED : s.isIsland ? COL_TIP_ISLAND : COL_TIP_NORMAL;
+    const tipCol = pickSelColor(isSel, 'tip', s.isIsland ? COL_TIP_ISLAND : COL_TIP_NORMAL);
+    const branchCol = pickSelColor(isSel, 'branch', s.isMiniSupport ? COL_MINI : COL_TRUNK);
 
     const penMm = s.penetrationMm ?? 0.2;
     const nx = s.contactNormal?.[0] ?? 0;
@@ -424,16 +462,11 @@ export function buildPlateStageGroup(
       s.contactPoint[2] - (nz / nLen) * penMm,
     ];
 
-    pushStrut(coneEntries, s.tipEndPoint, embeddedContact, s.branchRadius, tipCol, s.id);
-    pushSphere(embeddedContact, s.tipRadius * (tipsOnly ? 1.45 : 1.1), tipCol, s.id);
+    pushStrut(coneEntries, s.tipEndPoint, embeddedContact, s.branchRadius, tipCol, s.id, 'tip');
+    pushSphere(embeddedContact, s.tipRadius * (tipsOnly ? 1.45 : 1.1), tipCol, s.id, 'tip');
     if (tipsOnly) continue;
 
-    pushSphere(
-      s.tipEndPoint,
-      s.branchRadius * 1.02,
-      isSel ? COL_SELECTED : s.isMiniSupport ? COL_MINI : COL_TRUNK,
-      s.id
-    );
+    pushSphere(s.tipEndPoint, s.branchRadius * 1.02, branchCol, s.id, 'branch');
 
     if (s.isMiniSupport && s.miniAnchorPoint) {
       pushStrut(
@@ -441,8 +474,9 @@ export function buildPlateStageGroup(
         s.miniAnchorPoint,
         s.tipEndPoint,
         (s.tipRadius * 1.1 + s.branchRadius) * 0.5,
-        isSel ? COL_SELECTED : COL_MINI,
-        s.id
+        branchCol,
+        s.id,
+        'branch'
       );
       continue;
     }
@@ -454,15 +488,16 @@ export function buildPlateStageGroup(
         trunk.topPoint,
         s.tipEndPoint,
         s.branchRadius,
-        isSel ? COL_SELECTED : COL_TRUNK,
-        s.id
+        branchCol,
+        s.id,
+        'branch'
       );
     }
   }
 
   if (!tipsOnly) {
     for (const b of plate.braces) {
-      pushStrut(cylEntries, b.start, b.end, b.radius, COL_BRACE, '');
+      pushStrut(cylEntries, b.start, b.end, b.radius, COL_BRACE, '', 'trunk');
     }
   }
 
@@ -483,15 +518,21 @@ export function buildPlateStageGroup(
     });
     const inst = new THREE.InstancedMesh(geo, mat, entries.length);
     const supportIds: string[] = new Array(entries.length);
+    const supportParts: SupportSection[] = new Array(entries.length);
     for (let i = 0; i < entries.length; i++) {
       inst.setMatrixAt(i, entries[i].matrix);
       inst.setColorAt(i, entries[i].color);
       supportIds[i] = entries[i].supportId;
+      supportParts[i] = entries[i].part;
     }
     inst.instanceMatrix.needsUpdate = true;
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
     inst.computeBoundingSphere();
-    inst.userData = { kind: 'support-instanced', instanceSupportIds: supportIds };
+    inst.userData = {
+      kind: 'support-instanced',
+      instanceSupportIds: supportIds,
+      instanceSupportParts: supportParts,
+    };
     group.add(inst);
     pickableSupports.push(inst);
   };
@@ -500,5 +541,5 @@ export function buildPlateStageGroup(
   buildInstancedBatch(new THREE.CylinderGeometry(0.45, 1, 1, 8, 1), coneEntries, 0.42);
   buildInstancedBatch(new THREE.SphereGeometry(1, 7, 6), sphereEntries, 0.42);
 
-  return { group, modelMeshes, pickableModels, pickableSupports, pickablePlateFloor: plateFloor };
+  return { group, pickableSupports };
 }

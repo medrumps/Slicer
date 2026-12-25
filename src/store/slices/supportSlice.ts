@@ -23,6 +23,8 @@ export const createSupportSlice: StateCreator<
   Pick<
     SlicerState,
     | 'toggleSelectSupport'
+    | 'setActiveSupportSection'
+    | 'adjustSelectedSupportSectionRadius'
     | 'clearSupportSelection'
     | 'generateSupportsActivePlate'
     | 'generateSupportsAllPlates'
@@ -35,11 +37,19 @@ export const createSupportSlice: StateCreator<
     | 'connectSelectedSupports'
   >
 > = (set) => ({
-  toggleSelectSupport: (supportId, multi) =>
+  toggleSelectSupport: (supportId, multi, part) =>
     set((s) => {
+      const nextPart = part ?? s.activeSupportSection;
       if (!multi) {
+        const isSameOnly =
+          s.selectedSupportIds.length === 1 && s.selectedSupportIds[0] === supportId;
+        // If clicking a DIFFERENT section of the already-selected support, switch active section instead of deselecting!
+        if (isSameOnly && part && part !== s.activeSupportSection) {
+          return { activeSupportSection: part };
+        }
         return {
-          selectedSupportIds: s.selectedSupportIds.includes(supportId) ? [] : [supportId],
+          selectedSupportIds: isSameOnly ? [] : [supportId],
+          activeSupportSection: nextPart,
         };
       }
       const exists = s.selectedSupportIds.includes(supportId);
@@ -47,6 +57,74 @@ export const createSupportSlice: StateCreator<
         selectedSupportIds: exists
           ? s.selectedSupportIds.filter((id) => id !== supportId)
           : [...s.selectedSupportIds, supportId],
+        activeSupportSection: nextPart,
+      };
+    }),
+
+  setActiveSupportSection: (part) => set({ activeSupportSection: part }),
+
+  adjustSelectedSupportSectionRadius: (deltaSteps) =>
+    set((s) => {
+      if (s.selectedSupportIds.length === 0 || deltaSteps === 0) return s;
+      const plate = s.plates.find((p) => p.id === s.activePlateId);
+      if (!plate) return s;
+
+      const selSet = new Set(s.selectedSupportIds);
+      const part = s.activeSupportSection;
+      const involvedTrunkIds = new Set<string>();
+      for (const sup of plate.supports) {
+        if (selSet.has(sup.id) && sup.trunkId !== 'mini') {
+          involvedTrunkIds.add(sup.trunkId);
+        }
+      }
+
+      let lastDiamMm = 0;
+      const nextSupports = plate.supports.map((sup) => {
+        if (!selSet.has(sup.id)) return sup;
+        if (part === 'tip') {
+          const nextR = Math.max(0.05, Math.min(0.8, sup.tipRadius + deltaSteps * 0.01));
+          lastDiamMm = nextR * 2;
+          return { ...sup, tipRadius: nextR };
+        }
+        if (part === 'branch') {
+          const nextR = Math.max(0.1, Math.min(1.2, sup.branchRadius + deltaSteps * 0.02));
+          lastDiamMm = nextR * 2;
+          return { ...sup, branchRadius: nextR };
+        }
+        return sup;
+      });
+
+      const nextTrunks = plate.trunks.map((trk) => {
+        if (!involvedTrunkIds.has(trk.id)) return trk;
+        if (part === 'trunk') {
+          const nextR = Math.max(0.15, Math.min(1.8, trk.radius + deltaSteps * 0.025));
+          lastDiamMm = nextR * 2;
+          return { ...trk, radius: nextR };
+        }
+        if (part === 'base') {
+          const nextR = Math.max(0.4, Math.min(3.5, trk.baseRadius + deltaSteps * 0.05));
+          lastDiamMm = nextR * 2;
+          return { ...trk, baseRadius: nextR };
+        }
+        return trk;
+      });
+
+      const partLabels = {
+        tip: 'Ponta',
+        branch: 'Ramo',
+        trunk: 'Tronco',
+        base: 'Base',
+      };
+      return {
+        plates: s.plates.map((p) =>
+          p.id === s.activePlateId ? { ...p, supports: nextSupports, trunks: nextTrunks } : p
+        ),
+        statusMessage:
+          lastDiamMm > 0
+            ? `${partLabels[part]}: Ø ${lastDiamMm.toFixed(2)} mm (${s.selectedSupportIds.length} ${
+                s.selectedSupportIds.length === 1 ? 'suporte' : 'suportes'
+              })`
+            : s.statusMessage,
       };
     }),
 

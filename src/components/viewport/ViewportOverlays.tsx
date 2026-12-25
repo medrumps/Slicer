@@ -41,6 +41,10 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
 }) => {
   const plates = useSlicerStore((s) => s.plates);
   const activePlateId = useSlicerStore((s) => s.activePlateId);
+  const selectedSupportIds = useSlicerStore((s) => s.selectedSupportIds);
+  const activeSupportSection = useSlicerStore((s) => s.activeSupportSection);
+  const setActiveSupportSection = useSlicerStore((s) => s.setActiveSupportSection);
+  const clearSupportSelection = useSlicerStore((s) => s.clearSupportSelection);
   const assemblyPreview = useSlicerStore((s) => s.assemblyPreview);
   const assemblyRotateX90 = useSlicerStore((s) => s.assemblyRotateX90);
   const showOverhangHeatmap = useSlicerStore((s) => s.showOverhangHeatmap);
@@ -342,6 +346,65 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
       )}
 
       {/* Center Mode Banner */}
+      {!assemblyPreview && selectedSupportIds.length > 0 && (() => {
+        const activePlate = plates.find((p) => p.id === activePlateId);
+        const firstSup = activePlate?.supports.find((s) => s.id === selectedSupportIds[0]);
+        const firstTrunk = firstSup
+          ? activePlate?.trunks.find((t) => t.id === firstSup.trunkId)
+          : undefined;
+        const sections: {
+          key: 'tip' | 'branch' | 'trunk' | 'base';
+          num: string;
+          label: string;
+          diamMm: number | null;
+        }[] = [
+          { key: 'tip', num: '1', label: 'Ponta', diamMm: firstSup ? firstSup.tipRadius * 2 : null },
+          { key: 'branch', num: '2', label: 'Ramo', diamMm: firstSup ? firstSup.branchRadius * 2 : null },
+          { key: 'trunk', num: '3', label: 'Tronco', diamMm: firstTrunk ? firstTrunk.radius * 2 : null },
+          { key: 'base', num: '4', label: 'Base', diamMm: firstTrunk ? firstTrunk.baseRadius * 2 : null },
+        ];
+        return (
+          <div className="absolute top-14 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2.5 py-1.5 rounded-2xl bg-[#121622]/95 border border-sky-400/50 shadow-2xl backdrop-blur-md">
+            <span className="text-[10px] font-bold text-sky-300 px-1 whitespace-nowrap">
+              Suporte ({selectedSupportIds.length}):
+            </span>
+            {sections.map((sec) => {
+              const active = activeSupportSection === sec.key;
+              return (
+                <button
+                  key={sec.key}
+                  type="button"
+                  onClick={() => setActiveSupportSection(sec.key)}
+                  className={`px-2 py-1 rounded-lg text-[10px] font-semibold transition cursor-pointer flex items-center gap-1 whitespace-nowrap border ${
+                    active
+                      ? 'bg-sky-400 text-slate-950 border-sky-300 shadow-sm'
+                      : 'bg-slate-800/80 text-slate-200 border-slate-700 hover:bg-slate-700'
+                  }`}
+                >
+                  <span className="opacity-70">{sec.num}.</span>
+                  <span>{sec.label}</span>
+                  {sec.diamMm !== null && (
+                    <span className="font-mono text-[9px] opacity-90">
+                      {sec.diamMm.toFixed(2)}mm
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+            <span className="hidden md:inline text-[10px] text-amber-300/90 pl-1 whitespace-nowrap">
+              🖱️ Bolinha ajusta
+            </span>
+            <button
+              type="button"
+              onClick={clearSupportSelection}
+              title="Desmarcar suporte (Esc) — devolve a bolinha para Zoom"
+              className="ml-0.5 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] font-bold cursor-pointer"
+            >
+              ×
+            </button>
+          </div>
+        );
+      })()}
       {!assemblyPreview && activeTool === 'block-support' && (
         <div className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-full bg-rose-500/25 border border-rose-400/60 text-rose-100 text-xs font-medium backdrop-blur">
           Clique para marcar Zona Proibida (sem suportes) • Shift+Clique na peça para limpar zonas

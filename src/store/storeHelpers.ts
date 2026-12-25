@@ -347,6 +347,7 @@ export interface SlicerState {
   selectedModelId: string | null;
   selectedModelIds: string[];
   selectedSupportIds: string[];
+  activeSupportSection: 'tip' | 'branch' | 'trunk' | 'base';
   clipboardModels: ClipboardEntry[];
   measurePoints: Vec3[];
   showOverhangHeatmap: boolean;
@@ -464,7 +465,13 @@ export interface SlicerState {
   clearPaintSelectedModel: () => void;
 
   // Support Actions
-  toggleSelectSupport: (supportId: string, multi: boolean) => void;
+  toggleSelectSupport: (
+    supportId: string,
+    multi: boolean,
+    part?: 'tip' | 'branch' | 'trunk' | 'base'
+  ) => void;
+  setActiveSupportSection: (part: 'tip' | 'branch' | 'trunk' | 'base') => void;
+  adjustSelectedSupportSectionRadius: (deltaSteps: number) => void;
   clearSupportSelection: () => void;
   generateSupportsActivePlate: () => void;
   generateSupportsAllPlates: () => void;

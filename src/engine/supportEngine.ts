@@ -1172,9 +1172,20 @@ export function createManualSupport(
   plateModels: ModelInstance[] = []
 ): { support: SupportItem; trunk: SupportTrunk | null } | null {
   const supId = nextId('sup');
-  const tipRadius = (settings.tipDiameterMm / 2) * 0.9;
-  const branchRadius = Math.max(tipRadius * 1.45, (settings.shaftDiameterMm / 2) * 0.72);
-  const trunkRadius = settings.shaftDiameterMm / 2;
+  const targetModel = plateModels.find((m) => m.id === modelId);
+  let sScale = 1.0;
+  if (targetModel) {
+    const maxDimMm = Math.max(
+      targetModel.baseSize[0] * Math.abs(targetModel.scale[0]),
+      targetModel.baseSize[1] * Math.abs(targetModel.scale[1]),
+      targetModel.baseSize[2] * Math.abs(targetModel.scale[2])
+    );
+    sScale = Math.max(0.58, Math.min(1.0, (maxDimMm - 18) / 72));
+  }
+  const tipSizeFactor = 0.72 + 0.28 * sScale;
+  const tipRadius = Math.max(0.09, (settings.tipDiameterMm / 2) * 0.9 * tipSizeFactor);
+  const trunkRadius = (settings.shaftDiameterMm / 2) * sScale;
+  const branchRadius = Math.max(tipRadius * 1.4, trunkRadius * 0.68);
 
   const bvhs: MeshBVH[] = [];
   for (const m of plateModels) {

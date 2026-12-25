@@ -163,7 +163,13 @@ export const App: React.FC = () => {
         state.duplicateSelectedModel();
         return;
       }
-      if (k === 'q' || e.key === 'Escape') state.setActiveTool('select');
+      if (k === 'q' || e.key === 'Escape') {
+        state.setActiveTool('select');
+        state.clearSupportSelection();
+      } else if (state.selectedSupportIds.length > 0 && k === '1') state.setActiveSupportSection('tip');
+      else if (state.selectedSupportIds.length > 0 && k === '2') state.setActiveSupportSection('branch');
+      else if (state.selectedSupportIds.length > 0 && k === '3') state.setActiveSupportSection('trunk');
+      else if (state.selectedSupportIds.length > 0 && k === '4') state.setActiveSupportSection('base');
       else if (k === 'w') state.setActiveTool('move');
       else if (k === 'e') state.setActiveTool('rotate');
       else if (k === 'r') state.setActiveTool('scale');
