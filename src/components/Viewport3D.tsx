@@ -32,6 +32,7 @@ export const Viewport3D: React.FC = () => {
   const assemblyRotateX90 = useSlicerStore((s) => s.assemblyRotateX90);
   const xrayMode = useSlicerStore((s) => s.xrayMode);
   const clippingPercent = useSlicerStore((s) => s.clippingPercent);
+  const clippingInverted = useSlicerStore((s) => s.clippingInverted);
   const overhangAngleDeg = useSlicerStore((s) => s.supportSettings.overhangAngleDeg);
 
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
@@ -44,7 +45,12 @@ export const Viewport3D: React.FC = () => {
     floors: THREE.Object3D[];
   }>({ models: [], supports: [], floors: [] });
   const activeModelMeshesRef = useRef<Map<string, THREE.Mesh>>(new Map());
-  const clipYRef = useRef<number | null>(null);
+  const clipStateRef = useRef<{ y: number; inverted: boolean } | null>(null);
+  const isHitVisible = (h: THREE.Intersection) => {
+    const cs = clipStateRef.current;
+    if (!cs) return true;
+    return cs.inverted ? h.point.y >= cs.y - 0.05 : h.point.y <= cs.y + 0.05;
+  };
   const dragDepthRef = useRef(0);
 
   // Initialize Three.js once
@@ -287,10 +293,9 @@ export const Viewport3D: React.FC = () => {
 
       if (state.activeTool === 'add-support' || state.activeTool === 'add-micro-support') {
         deleteRing.visible = false;
-        const clipY = clipYRef.current;
         const hits = raycaster
           .intersectObjects(pickablesRef.current.models, false)
-          .filter((h) => clipY === null || h.point.y <= clipY + 0.05);
+          .filter(isHitVisible);
         if (hits.length > 0) {
           const hit = hits[0];
           const pt = hit.point;
@@ -331,10 +336,9 @@ export const Viewport3D: React.FC = () => {
         }
       } else if (state.activeTool === 'delete-support') {
         ghostGroup.visible = false;
-        const clipY = clipYRef.current;
         const hits = raycaster
           .intersectObjects(pickablesRef.current.supports, false)
-          .filter((h) => clipY === null || h.point.y <= clipY + 0.05);
+          .filter(isHitVisible);
         if (hits.length > 0) {
           deleteRing.visible = true;
           deleteRing.position.copy(hits[0].point);
@@ -401,10 +405,9 @@ export const Viewport3D: React.FC = () => {
       }
 
       if (state.activeTool === 'block-support') {
-        const clipY = clipYRef.current;
         const hits = raycaster
           .intersectObjects(pickablesRef.current.models, false)
-          .filter((h) => clipY === null || h.point.y <= clipY + 0.05);
+          .filter(isHitVisible);
         if (hits.length > 0) {
           const hit = hits[0];
           const modelId = hit.object.userData.modelId as string;
@@ -419,10 +422,9 @@ export const Viewport3D: React.FC = () => {
       }
 
       if (state.activeTool === 'lay-flat') {
-        const clipY = clipYRef.current;
         const hits = raycaster
           .intersectObjects(pickablesRef.current.models, false)
-          .filter((h) => clipY === null || h.point.y <= clipY + 0.05);
+          .filter(isHitVisible);
         if (hits.length > 0 && hits[0].face) {
           const hit = hits[0];
           const face = hit.face!;
@@ -437,10 +439,9 @@ export const Viewport3D: React.FC = () => {
       }
 
       if (state.activeTool === 'measure') {
-        const clipY = clipYRef.current;
         const hits = raycaster
           .intersectObjects(pickablesRef.current.models, false)
-          .filter((h) => clipY === null || h.point.y <= clipY + 0.05);
+          .filter(isHitVisible);
         if (hits.length > 0) {
           const p = hits[0].point;
           state.addMeasurePoint([p.x, p.y, p.z]);
@@ -453,10 +454,9 @@ export const Viewport3D: React.FC = () => {
         state.activeTool === 'add-support' ||
         state.activeTool === 'add-micro-support'
       ) {
-        const clipY = clipYRef.current;
         const hits = raycaster
           .intersectObjects(pickablesRef.current.models, false)
-          .filter((h) => clipY === null || h.point.y <= clipY + 0.05);
+          .filter(isHitVisible);
         if (hits.length > 0) {
           const hit = hits[0];
           const modelId = hit.object.userData.modelId as string;
@@ -485,10 +485,9 @@ export const Viewport3D: React.FC = () => {
       };
 
       if (state.activeTool === 'delete-support') {
-        const clipY = clipYRef.current;
         const hits = raycaster
           .intersectObjects(pickablesRef.current.supports, false)
-          .filter((h) => clipY === null || h.point.y <= clipY + 0.05);
+          .filter(isHitVisible);
         for (const h of hits) {
           const sid = resolveSupportId(h);
           if (sid) {
@@ -499,10 +498,9 @@ export const Viewport3D: React.FC = () => {
         return;
       }
 
-      const clipYSup = clipYRef.current;
       const supHits = raycaster
         .intersectObjects(pickablesRef.current.supports, false)
-        .filter((h) => clipYSup === null || h.point.y <= clipYSup + 0.05);
+        .filter(isHitVisible);
       for (const h of supHits) {
         const sid = resolveSupportId(h);
         if (sid) {
@@ -549,7 +547,7 @@ export const Viewport3D: React.FC = () => {
       if (cg) {
         cg.traverse((obj) => {
           const k = obj.userData?.kind;
-          if (k === 'plate-floor' || k === 'plate-grid') {
+          if (k === 'plate-floor' || k === 'plate-grid' || k === 'support-raft') {
             obj.visible = showPlateFromAbove;
           }
         });
@@ -618,8 +616,9 @@ export const Viewport3D: React.FC = () => {
     const gap = printer.widthMm + 28;
     const totalW = (platesToRender.length - 1) * gap;
 
+    const isClipActive = clippingInverted ? clippingPercent > 0 : clippingPercent < 100;
     let clippingPlane: THREE.Plane | null = null;
-    if (clippingPercent < 100) {
+    if (isClipActive) {
       let maxModelY = 40;
       for (const pl of platesToRender) {
         for (const m of pl.models) {
@@ -627,12 +626,14 @@ export const Viewport3D: React.FC = () => {
           if (topY > maxModelY) maxModelY = topY;
         }
       }
-      clippingPlane = new THREE.Plane(
-        new THREE.Vector3(0, -1, 0),
-        (clippingPercent / 100) * (maxModelY + 2)
-      );
+      const cutY = (clippingPercent / 100) * (maxModelY + 2);
+      clippingPlane = clippingInverted
+        ? new THREE.Plane(new THREE.Vector3(0, 1, 0), -cutY)
+        : new THREE.Plane(new THREE.Vector3(0, -1, 0), cutY);
+      clipStateRef.current = { y: cutY, inverted: clippingInverted };
+    } else {
+      clipStateRef.current = null;
     }
-    clipYRef.current = clippingPlane ? clippingPlane.constant : null;
 
     platesToRender.forEach((plate, idx) => {
       const offsetX = viewMode === 'overview' ? idx * gap - totalW / 2 : 0;
@@ -714,6 +715,7 @@ export const Viewport3D: React.FC = () => {
     assemblyRotateX90,
     xrayMode,
     clippingPercent,
+    clippingInverted,
     overhangAngleDeg,
   ]);
 

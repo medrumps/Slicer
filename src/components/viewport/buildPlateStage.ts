@@ -279,7 +279,7 @@ export function buildPlateStageGroup(
     });
     const capMesh = new THREE.Mesh(capGeo, capMat);
     capMesh.rotation.x = -Math.PI / 2;
-    capMesh.position.set(0, clippingPlane.constant, 0);
+    capMesh.position.set(0, Math.abs(clippingPlane.constant), 0);
     capMesh.renderOrder = 2;
     group.add(capMesh);
   }
@@ -305,6 +305,7 @@ export function buildPlateStageGroup(
     if (raftGeo) {
       const raftMesh = new THREE.Mesh(raftGeo, baseMat);
       raftMesh.receiveShadow = true;
+      raftMesh.userData = { kind: 'support-raft' };
       group.add(raftMesh);
     }
   }

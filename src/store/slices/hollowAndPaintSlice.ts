@@ -35,6 +35,7 @@ export const createHollowAndPaintSlice: StateCreator<
     SlicerState,
     | 'toggleXrayMode'
     | 'setClippingPercent'
+    | 'toggleClippingInverted'
     | 'setHollowParams'
     | 'hollowSelectedModel'
     | 'restoreSelectedModelSolid'
@@ -51,7 +52,16 @@ export const createHollowAndPaintSlice: StateCreator<
 > = (set, get) => ({
   toggleXrayMode: () => set((s) => ({ xrayMode: !s.xrayMode })),
 
-  setClippingPercent: (pct) => set({ clippingPercent: Math.max(5, Math.min(100, pct)) }),
+  setClippingPercent: (pct) => set({ clippingPercent: Math.max(0, Math.min(100, pct)) }),
+
+  toggleClippingInverted: () =>
+    set((s) => {
+      const nextInverted = !s.clippingInverted;
+      return {
+        clippingInverted: nextInverted,
+        clippingPercent: nextInverted ? 0 : 100,
+      };
+    }),
 
   setHollowParams: (patch) => set((s) => ({ ...s, ...patch })),
 

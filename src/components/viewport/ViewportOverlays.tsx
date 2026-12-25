@@ -47,6 +47,8 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
   const showBuildVolume = useSlicerStore((s) => s.showBuildVolume);
   const xrayMode = useSlicerStore((s) => s.xrayMode);
   const clippingPercent = useSlicerStore((s) => s.clippingPercent);
+  const clippingInverted = useSlicerStore((s) => s.clippingInverted);
+  const toggleClippingInverted = useSlicerStore((s) => s.toggleClippingInverted);
   const clipboardCount = useSlicerStore((s) => s.clipboardModels.length);
   const measurePoints = useSlicerStore((s) => s.measurePoints);
   const layerHeightMm = useSlicerStore((s) => s.printSettings.layerHeightMm);
@@ -518,49 +520,73 @@ export const ViewportOverlays: React.FC<ViewportOverlaysProps> = ({
       </div>
 
       {/* Always-Available Vertical Layer / Z-Cut Inspection Slider (Right Edge of Viewport) */}
-      {!assemblyPreview && (
-        <div
-          className="absolute right-3 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-2 py-2.5 px-2 rounded-2xl bg-[#121622]/90 border border-slate-700/80 shadow-xl backdrop-blur-md select-none"
-          title="Arraste para inspecionar camadas (Corte Horizontal Z)"
-        >
-          <span className="text-[9px] font-bold uppercase tracking-wider text-violet-300">
-            Camada
-          </span>
+      {!assemblyPreview && (() => {
+        const isCutActive = clippingInverted ? clippingPercent > 0 : clippingPercent < 100;
+        const resetVal = clippingInverted ? 0 : 100;
+        return (
+          <div
+            className="absolute right-3 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-2 py-2.5 px-2 rounded-2xl bg-[#121622]/90 border border-slate-700/80 shadow-xl backdrop-blur-md select-none"
+            title={
+              clippingInverted
+                ? 'Modo Topo → Base: oculta camadas de baixo para você enxergar ilhas olhando por baixo!'
+                : 'Modo Base → Topo: corte clássico de baixo para cima'
+            }
+          >
+            <span className="text-[9px] font-bold uppercase tracking-wider text-violet-300">
+              Camada
+            </span>
 
-          <div className="text-center leading-tight">
-            <div className="text-[11px] font-mono font-bold text-white">
-              {clippingPercent < 100 ? `${currentCutMm.toFixed(1)}` : '100%'}
-            </div>
-            <div className="text-[9px] font-mono text-slate-400">
-              {clippingPercent < 100 ? `mm • C.${currentCutLayer}` : 'Inteiro'}
-            </div>
-          </div>
-
-          <input
-            type="range"
-            min={5}
-            max={100}
-            step={1}
-            value={clippingPercent}
-            onChange={(e) => setClippingPercent(Number(e.target.value))}
-            aria-label="Corte horizontal de camadas (Z)"
-            style={{ writingMode: 'vertical-lr', direction: 'rtl' }}
-            className="h-44 w-4 accent-violet-400 cursor-pointer"
-          />
-
-          {clippingPercent < 100 ? (
             <button
-              onClick={() => setClippingPercent(100)}
-              title="Restaurar visualização completa (100%)"
-              className="px-1.5 py-0.5 rounded-md bg-violet-500/25 hover:bg-violet-500/40 border border-violet-400/50 text-[9px] font-bold text-violet-200 cursor-pointer transition"
+              type="button"
+              onClick={toggleClippingInverted}
+              title="Inverter direção do corte (Topo→Base p/ ver ilhas por baixo vs Base→Topo)"
+              className={`px-1.5 py-0.5 rounded-md border text-[9px] font-bold cursor-pointer transition ${
+                clippingInverted
+                  ? 'bg-amber-500/20 border-amber-400/60 text-amber-200 hover:bg-amber-500/30'
+                  : 'bg-sky-500/20 border-sky-400/50 text-sky-200 hover:bg-sky-500/30'
+              }`}
             >
-              100%
+              {clippingInverted ? '↓ Topo' : '↑ Base'}
             </button>
-          ) : (
-            <span className="text-[9px] text-slate-500 font-mono">Z</span>
-          )}
-        </div>
-      )}
+
+            <div className="text-center leading-tight">
+              <div className="text-[11px] font-mono font-bold text-white">
+                {isCutActive ? `${currentCutMm.toFixed(1)}` : '100%'}
+              </div>
+              <div className="text-[9px] font-mono text-slate-400">
+                {isCutActive ? `mm • C.${currentCutLayer}` : 'Inteiro'}
+              </div>
+            </div>
+
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              value={clippingPercent}
+              onChange={(e) => setClippingPercent(Number(e.target.value))}
+              aria-label="Corte horizontal de camadas (Z)"
+              style={{ writingMode: 'vertical-lr', direction: 'rtl' }}
+              className={`h-44 w-4 cursor-pointer ${
+                clippingInverted ? 'accent-amber-400' : 'accent-violet-400'
+              }`}
+            />
+
+            {isCutActive ? (
+              <button
+                type="button"
+                onClick={() => setClippingPercent(resetVal)}
+                title="Restaurar visualização completa (Inteiro)"
+                className="px-1.5 py-0.5 rounded-md bg-violet-500/25 hover:bg-violet-500/40 border border-violet-400/50 text-[9px] font-bold text-violet-200 cursor-pointer transition"
+              >
+                Inteiro
+              </button>
+            ) : (
+              <span className="text-[9px] text-slate-500 font-mono">Z</span>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Drag & drop overlay (pointer-events-none so it never triggers dragLeave flicker!) */}
       {isDraggingFile && (

@@ -355,6 +355,7 @@ export interface SlicerState {
   assemblyRotateX90: boolean;
   xrayMode: boolean;
   clippingPercent: number;
+  clippingInverted: boolean;
   hollowWallMm: number;
   hollowQuality: 'fast' | 'medium' | 'high';
   drainHoleDiameterMm: number;
@@ -437,6 +438,7 @@ export interface SlicerState {
   // Hollow & Paint-to-Split Actions
   toggleXrayMode: () => void;
   setClippingPercent: (pct: number) => void;
+  toggleClippingInverted: () => void;
   setHollowParams: (patch: {
     hollowWallMm?: number;
     hollowQuality?: 'fast' | 'medium' | 'high';
