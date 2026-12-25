@@ -648,30 +648,41 @@ export function generateSmartSupportsForPlate(
         : Math.max(0.38, effShaftMm * 0.55);
     const branchRadius = branchDiameter / 2;
 
-    const userTipLen = Math.max(0.8, settings.tipLengthMm ?? 2.2);
+    const userTipLen = Math.max(0.7, settings.tipLengthMm ?? 2.2);
+    const scaledTipLen = userTipLen * (0.65 + 0.35 * sScale);
     const baseTipLen =
       cand.loadClass === 'light'
-        ? Math.min(userTipLen * 1.1, Math.max(0.8, cand.point.y * 0.4))
-        : Math.min(userTipLen, Math.max(0.8, cand.point.y * 0.4));
+        ? Math.min(scaledTipLen * 1.05, Math.max(0.65, cand.point.y * 0.4))
+        : Math.min(scaledTipLen, Math.max(0.65, cand.point.y * 0.4));
 
-    // Try stepping outward along normal + downward (plus straight down fallback for sharp V-shaped hooks!)
+    // Try stepping outward along normal + downward with adaptive shorter necks for tight clearances
+    // (e.g. hair spikes above collar or fingers above chest — NEVER silently drop a real island!)
     let validTipEnd: THREE.Vector3 | null = null;
-    for (const normalPush of [0.25, 0.0, 0.65, 1.15]) {
-      const tipDir = new THREE.Vector3(
-        cand.normal.x * normalPush,
-        -1,
-        cand.normal.z * normalPush
-      ).normalize();
-      const candidateEnd = cand.point.clone().addScaledVector(tipDir, baseTipLen);
-      if (candidateEnd.y < settings.baseHeightMm + 0.4) {
-        candidateEnd.y = Math.max(settings.baseHeightMm + 0.25, cand.point.y * 0.5);
-      }
-      if (
-        !allBvhs.some((bvh) => isPointInsideBvh(candidateEnd, bvh)) &&
-        !cylinderHitsAnyMesh(cand.point, candidateEnd, tipRadius * 0.5, allBvhs, 0.55, 0.08)
-      ) {
-        validTipEnd = candidateEnd;
-        break;
+    const tipLensToTry = cand.isIsland
+      ? [baseTipLen, Math.min(baseTipLen, 1.15), 0.65]
+      : [baseTipLen, Math.min(baseTipLen, 1.2)];
+    const pushesToTry = cand.isIsland ? [0.25, 0.0, 0.7, 1.35, 2.1] : [0.25, 0.0, 0.65, 1.15];
+
+    for (const tryLen of tipLensToTry) {
+      if (validTipEnd) break;
+      for (const normalPush of pushesToTry) {
+        const tipDir = new THREE.Vector3(
+          cand.normal.x * normalPush,
+          -1,
+          cand.normal.z * normalPush
+        ).normalize();
+        const candidateEnd = cand.point.clone().addScaledVector(tipDir, tryLen);
+        if (candidateEnd.y < settings.baseHeightMm + 0.35) {
+          candidateEnd.y = Math.max(settings.baseHeightMm + 0.25, cand.point.y * 0.5);
+        }
+        const skipStart = Math.min(0.45, tryLen * 0.42);
+        if (
+          !allBvhs.some((bvh) => isPointInsideBvh(candidateEnd, bvh)) &&
+          !cylinderHitsAnyMesh(cand.point, candidateEnd, tipRadius * 0.5, allBvhs, skipStart, 0.06)
+        ) {
+          validTipEnd = candidateEnd;
+          break;
+        }
       }
     }
 
@@ -769,6 +780,53 @@ export function generateSmartSupportsForPlate(
     const soloTrunkRadius = (settings.shaftDiameterMm / 2) * sScale * braceSlimFactor;
     const soloBaseRadius = (settings.baseDiameterMm / 2) * (0.7 + 0.3 * sScale);
 
+    // 0. Fan-out branch to an existing nearby trunk (one clean arm holding multiple hair/finger tips!)
+    if (settings.enableMerging && trunks.length > 0) {
+      const maxBranchHoriz = Math.max(8.5, settings.mergeRadiusMm * 1.25);
+      let bestTrunk: SupportTrunk | null = null;
+      let bestScore = Infinity;
+
+      for (const trk of trunks) {
+        if (trk.supportIds.length >= 10) continue;
+        const dy = tip.tipEnd.y - trk.topPoint[1];
+        if (dy < 0.7 || dy > 16) continue;
+        const dx = tip.tipEnd.x - trk.topPoint[0];
+        const dz = tip.tipEnd.z - trk.topPoint[2];
+        const horiz = Math.hypot(dx, dz);
+        if (horiz > maxBranchHoriz) continue;
+        // Keep branch printable (angle >= ~26° from horizontal so resin doesn't droop)
+        if (dy / Math.max(0.1, horiz) < 0.48) continue;
+
+        const score = horiz + dy * 0.35;
+        if (score >= bestScore) continue;
+
+        const trkTop = new THREE.Vector3(...trk.topPoint);
+        if (
+          !cylinderHitsAnyMesh(trkTop, tip.tipEnd, tip.branchRadius * 0.85, allBvhs, 0.15, 0.12)
+        ) {
+          bestScore = score;
+          bestTrunk = trk;
+        }
+      }
+
+      if (bestTrunk) {
+        bestTrunk.supportIds.push(tip.id);
+        supports.push({
+          id: tip.id,
+          modelId: tip.cand.modelId,
+          contactPoint: [tip.cand.point.x, tip.cand.point.y, tip.cand.point.z],
+          contactNormal: [tip.cand.normal.x, tip.cand.normal.y, tip.cand.normal.z],
+          tipEndPoint: [tip.tipEnd.x, tip.tipEnd.y, tip.tipEnd.z],
+          trunkId: bestTrunk.id,
+          isIsland: tip.cand.isIsland,
+          loadClass: tip.cand.loadClass,
+          tipRadius: tip.tipRadius,
+          branchRadius: tip.branchRadius,
+        });
+        return;
+      }
+    }
+
     // 1. Try direct collision-free trunk from tipEnd to plate (with +0.55mm light-bleed clearance!)
     const directBase = findCollisionFreeBase(
       tip.tipEnd,
@@ -838,10 +896,12 @@ export function generateSmartSupportsForPlate(
     }
 
     // 3. Fallback to collision-free part-to-part mini-support on the lower surface
-    const lowerAnchor = findLowerSurfaceAnchor(tip.tipEnd, allBvhs, 0.8, 42.0);
+    // Tighter minDist (0.35mm) for floating islands hovering close above collar/chest so none are dropped!
+    const miniMinDist = tip.cand.isIsland ? 0.35 : 0.8;
+    const lowerAnchor = findLowerSurfaceAnchor(tip.tipEnd, allBvhs, miniMinDist, 42.0);
     if (
       lowerAnchor &&
-      !cylinderHitsAnyMesh(tip.tipEnd, lowerAnchor, tip.branchRadius * 0.65, allBvhs, 0.15, 0.7)
+      !cylinderHitsAnyMesh(tip.tipEnd, lowerAnchor, tip.branchRadius * 0.65, allBvhs, 0.12, 0.35)
     ) {
       supports.push({
         id: tip.id,
