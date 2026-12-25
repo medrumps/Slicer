@@ -331,30 +331,37 @@ export function buildOverhangColoredGeometry(
   normalMatrix.getNormalMatrix(m);
 
   const criticalCos = -Math.cos((overhangAngleDeg * Math.PI) / 180);
-  const warnCos = -Math.cos(((overhangAngleDeg + 15) * Math.PI) / 180);
+  const warnCos = -Math.cos(((overhangAngleDeg + 12) * Math.PI) / 180);
+
+  // Convert sRGB hex to linear-sRGB (Three.js vertex colors are linear; raw 0.25/0.32 washed out to pink!)
+  const colCrit = new THREE.Color('#f41919'); // Vivid ChiTuBox crimson red
+  const colWarn = new THREE.Color('#f97316'); // High-contrast orange warning
+  const colSafe = new THREE.Color('#0b6cb8'); // Deep royal blue so red overhangs pop cleanly
 
   const n = new THREE.Vector3();
   for (let i = 0; i < pos.count; i++) {
     n.fromBufferAttribute(norm, i).applyMatrix3(normalMatrix).normalize();
     if (n.y <= criticalCos) {
-      // Critical overhang: bright coral/red
-      colors[i * 3] = 0.96;
-      colors[i * 3 + 1] = 0.25;
-      colors[i * 3 + 2] = 0.32;
+      colors[i * 3] = colCrit.r;
+      colors[i * 3 + 1] = colCrit.g;
+      colors[i * 3 + 2] = colCrit.b;
     } else if (n.y <= warnCos) {
-      // Moderate overhang: amber
-      colors[i * 3] = 0.96;
-      colors[i * 3 + 1] = 0.65;
-      colors[i * 3 + 2] = 0.18;
+      colors[i * 3] = colWarn.r;
+      colors[i * 3 + 1] = colWarn.g;
+      colors[i * 3 + 2] = colWarn.b;
     } else {
-      // Safe: clean resin slate-blue
-      colors[i * 3] = 0.35;
-      colors[i * 3 + 1] = 0.58;
-      colors[i * 3 + 2] = 0.78;
+      colors[i * 3] = colSafe.r;
+      colors[i * 3 + 1] = colSafe.g;
+      colors[i * 3 + 2] = colSafe.b;
     }
   }
 
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  // Preserve BVH boundsTree so viewport raycasting stays 1000x faster with Overhang Heatmap ON!
+  const srcBvh = (baseGeo as unknown as { boundsTree?: MeshBVH }).boundsTree;
+  if (srcBvh) {
+    (geo as unknown as { boundsTree?: MeshBVH }).boundsTree = srcBvh;
+  }
   return geo;
 }
 
