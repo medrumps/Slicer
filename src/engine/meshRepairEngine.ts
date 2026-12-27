@@ -175,12 +175,21 @@ export function analyzeAndRepairMesh(sourceGeo: THREE.BufferGeometry): MeshRepai
           cy /= loop.length;
           cz /= loop.length;
 
+          let addedAny = false;
           for (let k = 0; k < loop.length; k++) {
             const pA = vertCoords[loop[k]];
             const pB = vertCoords[loop[(k + 1) % loop.length]];
+            // Skip zero-area / collinear fan slivers so capping is 100% idempotent
+            const ux = pA[0] - cx, uy = pA[1] - cy, uz = pA[2] - cz;
+            const vx = pB[0] - cx, vy = pB[1] - cy, vz = pB[2] - cz;
+            const crx = uy * vz - uz * vy;
+            const cry = uz * vx - ux * vz;
+            const crz = ux * vy - uy * vx;
+            if (crx * crx + cry * cry + crz * crz < 1e-10) continue;
             validPositions.push(cx, cy, cz, pA[0], pA[1], pA[2], pB[0], pB[1], pB[2]);
+            addedAny = true;
           }
-          holesCapped++;
+          if (addedAny) holesCapped++;
         }
       }
     }

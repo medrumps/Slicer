@@ -1205,6 +1205,18 @@ export function computeSupportStats(
 }
 
 /**
+ * Builds world-space BVH acceleration trees once for all models on a plate (reused across batch ops!).
+ */
+export function buildPlateWorldBvhs(plateModels: ModelInstance[]): MeshBVH[] {
+  const bvhs: MeshBVH[] = [];
+  for (const m of plateModels) {
+    const built = buildWorldMeshWithBVH(m, false);
+    if (built) bvhs.push(built.bvh);
+  }
+  return bvhs;
+}
+
+/**
  * Creates a single manual support at a user-clicked 3D point on a model,
  * using the SAME strict BVH anti-collision router (direct base -> silhouette escape -> part-to-part mini-support)
  * so manual supports NEVER spear through the model mesh!
@@ -1214,7 +1226,8 @@ export function createManualSupport(
   contactPoint: Vec3,
   contactNormal: Vec3,
   settings: SupportSettings,
-  plateModels: ModelInstance[] = []
+  plateModels: ModelInstance[] = [],
+  precomputedBvhs?: MeshBVH[]
 ): { support: SupportItem; trunk: SupportTrunk | null } | null {
   const supId = nextId('sup');
   const targetModel = plateModels.find((m) => m.id === modelId);
@@ -1232,11 +1245,7 @@ export function createManualSupport(
   const trunkRadius = (settings.shaftDiameterMm / 2) * sScale;
   const branchRadius = Math.max(tipRadius * 1.4, trunkRadius * 0.68);
 
-  const bvhs: MeshBVH[] = [];
-  for (const m of plateModels) {
-    const built = buildWorldMeshWithBVH(m, false);
-    if (built) bvhs.push(built.bvh);
-  }
+  const bvhs = precomputedBvhs ?? buildPlateWorldBvhs(plateModels);
 
   const cPt = new THREE.Vector3(...contactPoint);
   const cNorm = new THREE.Vector3(...contactNormal).normalize();
@@ -1370,17 +1379,14 @@ export function createManualMicroSupport(
   contactPoint: Vec3,
   contactNormal: Vec3,
   settings: SupportSettings,
-  plateModels: ModelInstance[] = []
+  plateModels: ModelInstance[] = [],
+  precomputedBvhs?: MeshBVH[]
 ): { support: SupportItem; trunk: SupportTrunk | null } | null {
   const supId = nextId('sup');
   const tipRadius = Math.min(0.11, Math.max(0.08, (settings.tipDiameterMm / 2) * 0.58)); // ~0.20mm diameter
   const branchRadius = Math.min(0.26, Math.max(0.2, (settings.shaftDiameterMm / 2) * 0.46)); // ~0.48mm diameter
 
-  const bvhs: MeshBVH[] = [];
-  for (const m of plateModels) {
-    const built = buildWorldMeshWithBVH(m, false);
-    if (built) bvhs.push(built.bvh);
-  }
+  const bvhs = precomputedBvhs ?? buildPlateWorldBvhs(plateModels);
 
   const cPt = new THREE.Vector3(...contactPoint);
   const cNorm = new THREE.Vector3(...contactNormal).normalize();

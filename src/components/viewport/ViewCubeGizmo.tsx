@@ -41,16 +41,22 @@ export const ViewCubeGizmo: React.FC<ViewCubeGizmoProps> = ({
   const dragStateRef = useRef<{
     active: boolean;
     moved: boolean;
+    captured: boolean;
+    startX: number;
+    startY: number;
     lastX: number;
     lastY: number;
-  }>({ active: false, moved: false, lastX: 0, lastY: 0 });
+  }>({ active: false, moved: false, captured: false, startX: 0, startY: 0, lastX: 0, lastY: 0 });
 
   const handlePointerDown = (e: React.PointerEvent) => {
     e.stopPropagation();
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    // Do NOT capture pointer on pointerdown — capturing early steals child button `click` events!
     dragStateRef.current = {
       active: true,
       moved: false,
+      captured: false,
+      startX: e.clientX,
+      startY: e.clientY,
       lastX: e.clientX,
       lastY: e.clientY,
     };
@@ -60,11 +66,18 @@ export const ViewCubeGizmo: React.FC<ViewCubeGizmoProps> = ({
     const st = dragStateRef.current;
     if (!st.active) return;
     e.stopPropagation();
-    const dx = e.clientX - st.lastX;
-    const dy = e.clientY - st.lastY;
-    if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+    const totalMove = Math.hypot(e.clientX - st.startX, e.clientY - st.startY);
+    if (totalMove > 4) {
+      if (!st.captured) {
+        st.captured = true;
+        try {
+          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+      }
       st.moved = true;
-      onDragOrbitCenter(dx, dy);
+      onDragOrbitCenter(e.clientX - st.lastX, e.clientY - st.lastY);
     }
     st.lastX = e.clientX;
     st.lastY = e.clientY;
@@ -74,10 +87,13 @@ export const ViewCubeGizmo: React.FC<ViewCubeGizmoProps> = ({
     const st = dragStateRef.current;
     if (!st.active) return;
     st.active = false;
-    try {
-      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-    } catch {
-      // ignore
+    if (st.captured) {
+      st.captured = false;
+      try {
+        (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
     }
   };
 

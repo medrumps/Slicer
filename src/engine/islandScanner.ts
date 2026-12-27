@@ -124,8 +124,10 @@ export function scanPlateUnsupportedIslands(plate: Plate): DetectedIsland3D[] {
     const rawIslands: { point: THREE.Vector3; normal: THREE.Vector3 }[] = [];
     for (let vid = 0; vid < vPosX.length; vid++) {
       if (hasLowerNb[vid] !== 0) continue;
-      if (vPosY[vid] < 0.55) continue;
-      if (vNormY[vid] > -0.15) continue;
+      if (vPosY[vid] < 0.65) continue;
+      const nLen = Math.hypot(vNormX[vid], vNormY[vid], vNormZ[vid]) || 1;
+      // Ignore near-vertical ZBrush cloth/muscle creases (only flag true downward-facing island tips!)
+      if (vNormY[vid] / nLen > -0.35) continue;
       const pt = new THREE.Vector3(vPosX[vid], vPosY[vid], vPosZ[vid]);
 
       let clearCount = 0;
@@ -141,10 +143,10 @@ export function scanPlateUnsupportedIslands(plate: Plate): DetectedIsland3D[] {
           if (k === 0) centerClear = true;
         }
       }
-      if (centerClear && clearCount >= 3) {
+      if (centerClear && clearCount >= 4) {
         rawIslands.push({
           point: pt,
-          normal: new THREE.Vector3(vNormX[vid], vNormY[vid], vNormZ[vid]).normalize(),
+          normal: new THREE.Vector3(vNormX[vid] / nLen, vNormY[vid] / nLen, vNormZ[vid] / nLen),
         });
       }
     }

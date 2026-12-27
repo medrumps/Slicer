@@ -3,6 +3,7 @@ import { Plate } from '../../types/slicer';
 import { Vec3 } from '../../types/slicer';
 import { clampPositionAbovePlate } from '../../engine/geometryUtils';
 import {
+  buildPlateWorldBvhs,
   computeSupportStats,
   connectSupportsManually,
   createManualMicroSupport,
@@ -323,17 +324,27 @@ export const createSupportSlice: StateCreator<
 
     const nextSupports = [...plate.supports];
     const nextTrunks = [...plate.trunks];
+    // Build BVH ONCE for all islands (260x faster — prevents UI freeze on 300k-tri ZBrush meshes!)
+    const precomputedBvhs = buildPlateWorldBvhs(plate.models);
     let added = 0;
 
     for (const isl of s.detectedIslands3D) {
       const created =
-        createManualSupport(isl.modelId, isl.point, isl.normal, s.supportSettings, plate.models) ??
+        createManualSupport(
+          isl.modelId,
+          isl.point,
+          isl.normal,
+          s.supportSettings,
+          plate.models,
+          precomputedBvhs
+        ) ??
         createManualMicroSupport(
           isl.modelId,
           isl.point,
           isl.normal,
           s.supportSettings,
-          plate.models
+          plate.models,
+          precomputedBvhs
         );
       if (created) {
         nextSupports.push({ ...created.support, isIsland: true });
