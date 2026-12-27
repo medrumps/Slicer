@@ -100,6 +100,7 @@ import {
 import { computeAssemblyStats } from '../../engine/assemblyEngine';
 import { generateSmartSupportsForPlate, computeSupportStats } from '../../engine/supportEngine';
 import { parseChituboxFile } from '../../engine/chituboxParser';
+import { parseLycheeOrCtpFile } from '../../engine/lysParser';
 import {
   ClipboardEntry,
   clonePlatesForHistory,
@@ -432,6 +433,67 @@ export const createModelSlice: StateCreator<
               loadingTitle: null,
               loadingProgress: null,
               statusMessage: `Importado .chitubox: ${file.name} (${newModels.length} peça(s) • ${parsed.totalSupports} suportes • ${parsed.totalTrunks} troncos • ${parsed.totalBraces} conexões)`,
+            };
+          });
+          continue;
+        }
+
+        if (
+          file.name.toLowerCase().endsWith('.lys') ||
+          file.name.toLowerCase().endsWith('.lyt') ||
+          file.name.toLowerCase().endsWith('.ctp')
+        ) {
+          set({
+            loadingTitle: 'Importando Cena Lychee / ChiTuBox Pro',
+            loadingBanner: `Extraindo malhas de "${file.name}"...`,
+            loadingProgress: null,
+          });
+          await new Promise((r) => setTimeout(r, 16));
+          const parsedMeshes = await parseLycheeOrCtpFile(file);
+
+          set((s) => {
+            const plate = s.plates.find((p) => p.id === activePlateId);
+            const existingCount = plate?.models.length ?? 0;
+            const newModels: ModelInstance[] = parsedMeshes.map((pm, idx) => {
+              const geoId = uid('geo');
+              registerGeometry(geoId, pm.geometry);
+              const pos = clampPositionAbovePlate(
+                geoId,
+                [(idx - (parsedMeshes.length - 1) / 2) * 24, 0, 0],
+                [0, 0, 0],
+                [1, 1, 1],
+                0
+              );
+              return {
+                id: uid('mdl'),
+                name: pm.name,
+                geometryId: geoId,
+                originalGeometryId: geoId,
+                position: pos,
+                rotation: [0, 0, 0],
+                scale: [1, 1, 1],
+                baseVolumeMm3: pm.volumeMm3,
+                originalVolumeMm3: pm.volumeMm3,
+                baseSize: pm.size,
+                originalCenter: pm.originalCenter,
+                color: MODEL_COLORS[(existingCount + idx) % MODEL_COLORS.length],
+                hollow: defaultHollow(),
+                drainHoles: [],
+              };
+            });
+
+            return {
+              plates: s.plates.map((p) =>
+                p.id === activePlateId ? { ...p, models: [...p.models, ...newModels] } : p
+              ),
+              selectedModelId: newModels[0]?.id ?? s.selectedModelId,
+              selectedModelIds: newModels[0] ? [newModels[0].id] : s.selectedModelIds,
+              loadingBanner: null,
+              loadingTitle: null,
+              loadingProgress: null,
+              statusMessage: `Importado ${file.name}: ${newModels.length} ${
+                newModels.length === 1 ? 'malha extraída' : 'malhas extraídas'
+              }!`,
             };
           });
           continue;

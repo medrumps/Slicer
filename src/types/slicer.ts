@@ -257,6 +257,8 @@ export interface SupportItem {
   tipRadius: number;
   branchRadius: number;
   penetrationMm?: number;
+  /** Optional ORA-style sliding Knot height along the host trunk's vertical axis */
+  knotY?: number;
 }
 
 export interface SupportTrunk {

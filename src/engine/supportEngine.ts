@@ -149,24 +149,25 @@ function findLowerSurfaceAnchor(
 }
 
 /**
- * Searches 16 directions × compact rings for a 100% collision-free base point on the build plate
- * reachable from `topVec` while staying compact (never flaring far across the build plate).
+ * Enforces STRICTLY VERTICAL (90°) trunks for maximum axial rigidity (ORA / ChiTuBox standard).
+ * By default `maxRadiusMm = 0` so trunks NEVER lean diagonally across the plate; obstacles are
+ * cleared by the short upper branch elbow (`findEscapeTrunkForTip`), then dropped straight down!
  */
 function findCollisionFreeBase(
   topVec: THREE.Vector3,
   baseHeight: number,
   trunkRadius: number,
   bvhs: MeshBVH[],
-  maxRadiusMm = 11
+  maxRadiusMm = 0
 ): THREE.Vector3 | null {
   const verticalBase = new THREE.Vector3(topVec.x, baseHeight, topVec.z);
   if (!cylinderHitsAnyMesh(topVec, verticalBase, trunkRadius, bvhs, 0.15, 0.2)) {
     return verticalBase;
   }
 
-  const maxHoriz = Math.min(maxRadiusMm, Math.max(3.5, (topVec.y - baseHeight) * 0.45));
-  const rings = [2, 4, 6.5, 9, 11].filter((r) => r <= maxHoriz + 0.01);
+  if (maxRadiusMm <= 0.05) return null;
 
+  const rings = [1.0, 2.0].filter((r) => r <= maxRadiusMm + 0.01);
   for (const offset of rings) {
     for (let k = 0; k < 16; k++) {
       const rad = (k * Math.PI * 2) / 16;
@@ -184,8 +185,8 @@ function findCollisionFreeBase(
 }
 
 /**
- * For a tip trapped above a lower mesh section, searches tightly outward for a collision-free
- * 2-segment escape path (`tipEnd -> escapeTop -> vertical drop to base`) hugging the silhouette.
+ * For a tip trapped above a lower mesh section, bends ONLY the short upper branch outward
+ * (`tipEnd -> escapeTop`) and then drops a 100% VERTICAL (90°) trunk straight down to the raft!
  */
 function findEscapeTrunkForTip(
   tipEnd: THREE.Vector3,
@@ -196,24 +197,24 @@ function findEscapeTrunkForTip(
   bvhs: MeshBVH[]
 ): { top: THREE.Vector3; base: THREE.Vector3 } | null {
   const baseAngle = Math.atan2(normal.z, normal.x);
-  const escapeY = Math.max(baseHeight + 1.2, tipEnd.y - 2.4);
+  const escapeY = Math.max(baseHeight + 1.2, tipEnd.y - 2.2);
 
   // Symmetric angular search from `baseAngle` (0, +22.5°, -22.5°, +45°, -45°...)
   // so escapes always hug the nearest outward/back silhouette instead of wrapping to the front!
   const angleOffsets = [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8];
-  for (const r of [2.2, 4.2, 6.5, 9.5, 12.5]) {
+  for (const r of [2.0, 3.8, 6.0, 8.8, 12.0]) {
     for (const step of angleOffsets) {
       const rad = baseAngle + (step * Math.PI * 2) / 16;
       const escapeTop = new THREE.Vector3(
         tipEnd.x + Math.cos(rad) * r,
-        Math.max(baseHeight + 1.2, Math.min(escapeY, tipEnd.y - r * 0.65)),
+        Math.max(baseHeight + 1.2, Math.min(escapeY, tipEnd.y - r * 0.72)),
         tipEnd.z + Math.sin(rad) * r
       );
       if (escapeTop.y >= tipEnd.y - 0.6) continue;
       if (cylinderHitsAnyMesh(tipEnd, escapeTop, branchRadius, bvhs, 0.2, 0.15)) continue;
 
-      // Once clear of the silhouette, drop straight down (max 3.5mm base tweak) to save plate space!
-      const base = findCollisionFreeBase(escapeTop, baseHeight, trunkRadius, bvhs, 3.5);
+      // Drop 100% STRICTLY VERTICAL (0mm lean!) straight down to the raft!
+      const base = findCollisionFreeBase(escapeTop, baseHeight, trunkRadius, bvhs, 0);
       if (base) {
         return { top: escapeTop, base };
       }
@@ -780,32 +781,39 @@ export function generateSmartSupportsForPlate(
     const soloTrunkRadius = (settings.shaftDiameterMm / 2) * sScale * braceSlimFactor;
     const soloBaseRadius = (settings.baseDiameterMm / 2) * (0.7 + 0.3 * sScale);
 
-    // 0. Fan-out branch to an existing nearby trunk (one clean arm holding multiple hair/finger tips!)
+    // 0. Fan-out branch with ORA-style Sliding Knot along an existing vertical trunk!
     if (settings.enableMerging && trunks.length > 0) {
       const maxBranchHoriz = Math.max(8.5, settings.mergeRadiusMm * 1.25);
       let bestTrunk: SupportTrunk | null = null;
+      let bestKnotY = 0;
       let bestScore = Infinity;
 
       for (const trk of trunks) {
         if (trk.supportIds.length >= 10) continue;
-        const dy = tip.tipEnd.y - trk.topPoint[1];
-        if (dy < 0.7 || dy > 16) continue;
-        const dx = tip.tipEnd.x - trk.topPoint[0];
-        const dz = tip.tipEnd.z - trk.topPoint[2];
+        const dx = tip.tipEnd.x - trk.basePoint[0];
+        const dz = tip.tipEnd.z - trk.basePoint[2];
         const horiz = Math.hypot(dx, dz);
         if (horiz > maxBranchHoriz) continue;
-        // Keep branch printable (angle >= ~26° from horizontal so resin doesn't droop)
-        if (dy / Math.max(0.1, horiz) < 0.48) continue;
+
+        // Compute ideal Sliding Knot Y along the vertical trunk axis (~45° printable branch angle!)
+        const idealKnotY = Math.min(
+          trk.topPoint[1],
+          Math.max(trk.baseHeight + 1.2, tip.tipEnd.y - Math.max(1.2, horiz * 0.9))
+        );
+        const dy = tip.tipEnd.y - idealKnotY;
+        if (dy < 0.7 || dy > 16) continue;
+        if (dy / Math.max(0.1, horiz) < 0.5) continue;
 
         const score = horiz + dy * 0.35;
         if (score >= bestScore) continue;
 
-        const trkTop = new THREE.Vector3(...trk.topPoint);
+        const knotPt = new THREE.Vector3(trk.basePoint[0], idealKnotY, trk.basePoint[2]);
         if (
-          !cylinderHitsAnyMesh(trkTop, tip.tipEnd, tip.branchRadius * 0.85, allBvhs, 0.15, 0.12)
+          !cylinderHitsAnyMesh(knotPt, tip.tipEnd, tip.branchRadius * 0.85, allBvhs, 0.15, 0.12)
         ) {
           bestScore = score;
           bestTrunk = trk;
+          bestKnotY = idealKnotY;
         }
       }
 
@@ -822,6 +830,7 @@ export function generateSmartSupportsForPlate(
           loadClass: tip.cand.loadClass,
           tipRadius: tip.tipRadius,
           branchRadius: tip.branchRadius,
+          knotY: bestKnotY < bestTrunk.topPoint[1] - 0.3 ? bestKnotY : undefined,
         });
         return;
       }
@@ -1087,6 +1096,42 @@ export function generateSmartSupportsForPlate(
               radius: braceRadius,
             });
           }
+        }
+      }
+    }
+
+    // 4b. ORA-style Kickstand (Pé de Apoio) for tall isolated vertical trunks with 0 braces!
+    const bracedTrunkIds = new Set<string>();
+    for (const b of braces) {
+      bracedTrunkIds.add(b.trunkAId);
+      bracedTrunkIds.add(b.trunkBId);
+    }
+    for (const trk of trunks) {
+      if (bracedTrunkIds.has(trk.id)) continue;
+      if (trk.topPoint[1] < minBraceTrunkHeight * 1.35) continue;
+      const kickY = Math.max(
+        trk.baseHeight + 4.0,
+        Math.min(trk.topPoint[1] - 2.0, trk.topPoint[1] * 0.5)
+      );
+      const kickOffset = Math.min(7.5, Math.max(3.2, (kickY - trk.baseHeight) * 0.48));
+      const attachPt = interpolateTrunk(trk, kickY);
+      for (let k = 0; k < 8; k++) {
+        const rad = (k * Math.PI * 2) / 8;
+        const footPt = new THREE.Vector3(
+          trk.basePoint[0] + Math.cos(rad) * kickOffset,
+          trk.baseHeight,
+          trk.basePoint[2] + Math.sin(rad) * kickOffset
+        );
+        if (!cylinderHitsAnyMesh(footPt, attachPt, braceClearance, allBvhs, 0.15, 0.15)) {
+          braces.push({
+            id: nextId('kck'),
+            trunkAId: trk.id,
+            trunkBId: trk.id,
+            start: [footPt.x, footPt.y, footPt.z],
+            end: [attachPt.x, attachPt.y, attachPt.z],
+            radius: braceRadius * 1.05,
+          });
+          break;
         }
       }
     }

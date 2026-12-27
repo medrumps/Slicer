@@ -490,15 +490,22 @@ export function buildPlateSupportsGroup(
 
     const trunk = trunkMap.get(s.trunkId);
     if (trunk) {
+      const knotPt: [number, number, number] =
+        s.knotY !== undefined
+          ? [trunk.basePoint[0], Math.min(trunk.topPoint[1], s.knotY), trunk.basePoint[2]]
+          : trunk.topPoint;
       pushStrut(
         cylEntries,
-        trunk.topPoint,
+        knotPt,
         s.tipEndPoint,
         s.branchRadius,
         branchCol,
         s.id,
         'branch'
       );
+      if (s.knotY !== undefined) {
+        pushSphere(knotPt, Math.max(s.branchRadius * 1.15, trunk.radius * 1.06), branchCol, s.id, 'trunk');
+      }
     }
   }
 

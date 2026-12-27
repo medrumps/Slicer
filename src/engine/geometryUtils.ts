@@ -570,14 +570,18 @@ export function buildSupportsMergedGeometry(
       continue;
     }
 
-    // Branch connecting tipEndPoint to trunk.topPoint
+    // Branch connecting tipEndPoint to host trunk's knot (or topPoint)
     const trunk = trunkMap.get(s.trunkId);
     if (trunk) {
+      const knotPt: Vec3 =
+        s.knotY !== undefined
+          ? [trunk.basePoint[0], Math.min(trunk.topPoint[1], s.knotY), trunk.basePoint[2]]
+          : trunk.topPoint;
       pushClean(
         createStrutGeometry(
-          trunk.topPoint,
+          knotPt,
           s.tipEndPoint,
-          Math.max(s.branchRadius, trunk.radius * 0.85),
+          s.branchRadius,
           s.branchRadius,
           8
         )

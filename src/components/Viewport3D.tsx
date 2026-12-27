@@ -32,6 +32,8 @@ export const Viewport3D: React.FC = () => {
   const selectedPaintRegions = useSlicerStore((s) => s.selectedPaintRegions);
   const paintVersion = useSlicerStore((s) => s.paintVersion);
   const measurePoints = useSlicerStore((s) => s.measurePoints);
+  const detectedIslands3D = useSlicerStore((s) => s.detectedIslands3D);
+  const cameraFocusRequest = useSlicerStore((s) => s.cameraFocusRequest);
   const showOverhangHeatmap = useSlicerStore((s) => s.showOverhangHeatmap);
   const showBuildVolume = useSlicerStore((s) => s.showBuildVolume);
   const supportVisibility = useSlicerStore((s) => s.supportVisibility);
@@ -934,6 +936,36 @@ export const Viewport3D: React.FC = () => {
 
     pickablesRef.current.supports = allSupports;
 
+    // Render glowing 3D Island Scanner beacons (ORA IslandScan style) for any unsupported islands
+    if (detectedIslands3D.length > 0 && viewMode === 'single') {
+      const islGroup = new THREE.Group();
+      const pinMat = new THREE.MeshBasicMaterial({
+        color: '#ff2a85',
+        depthTest: false,
+        transparent: true,
+        opacity: 0.92,
+      });
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: '#facc15',
+        depthTest: false,
+        wireframe: true,
+      });
+      const pinGeo = new THREE.SphereGeometry(0.42, 10, 8);
+      const ringGeo = new THREE.SphereGeometry(0.85, 10, 8);
+      for (const isl of detectedIslands3D) {
+        const dot = new THREE.Mesh(pinGeo, pinMat);
+        dot.position.set(isl.point[0], isl.point[1], isl.point[2]);
+        dot.renderOrder = 22;
+        dot.userData = { sharedGeometry: true };
+        const halo = new THREE.Mesh(ringGeo, ringMat);
+        halo.position.set(isl.point[0], isl.point[1], isl.point[2]);
+        halo.renderOrder = 21;
+        halo.userData = { sharedGeometry: true };
+        islGroup.add(dot, halo);
+      }
+      supportsGrp.add(islGroup);
+    }
+
     // Sync support-raft into hideUnderPlateRef cleanly
     const camAbove = (cameraRef.current?.position.y ?? 10) >= 1.0;
     const nextUnder = hideUnderPlateRef.current.filter((o) => o.userData?.kind !== 'support-raft');
@@ -952,8 +984,26 @@ export const Viewport3D: React.FC = () => {
     selectedSupportIds,
     activeSupportSection,
     supportVisibility,
+    detectedIslands3D,
     assemblyPreview,
   ]);
+
+  // Smoothly fly camera + ZBrush pivot to a requested 3D island point!
+  useEffect(() => {
+    if (!cameraFocusRequest) return;
+    const cam = cameraRef.current;
+    const orbit = orbitRef.current;
+    if (!cam || !orbit) return;
+    const pt = new THREE.Vector3(...cameraFocusRequest.point);
+    const curDir = cam.position.clone().sub(orbit.target);
+    if (curDir.lengthSq() < 1) curDir.set(0.6, -0.4, 0.8);
+    curDir.normalize();
+    // Approach close (~26mm) slightly from below so the floating island is immediately visible!
+    if (curDir.y > 0.15) curDir.y = -0.35;
+    curDir.normalize();
+    orbitTargetGoalRef.current = pt;
+    cameraPosGoalRef.current = pt.clone().addScaledVector(curDir, 26);
+  }, [cameraFocusRequest]);
 
   // 2b. Attach 3D Move Gizmo directly to the selected support's active node (Ponta / Ramo / Tronco / Base)!
   useEffect(() => {

@@ -35,6 +35,8 @@ export const useSlicerStore = create<SlicerState>((...a) => ({
   activeSupportSection: 'tip',
   clipboardModels: [],
   measurePoints: [],
+  detectedIslands3D: [],
+  cameraFocusRequest: null,
   showOverhangHeatmap: false,
   showBuildVolume: true,
   supportVisibility: 'all',

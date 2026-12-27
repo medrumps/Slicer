@@ -1,4 +1,5 @@
 import { StateCreator } from 'zustand';
+import { Plate } from '../../types/slicer';
 import { Vec3 } from '../../types/slicer';
 import { clampPositionAbovePlate } from '../../engine/geometryUtils';
 import {
@@ -9,6 +10,7 @@ import {
   fuseSupportsIntoOneTrunk,
   generateSmartSupportsForPlate,
 } from '../../engine/supportEngine';
+import { scanPlateUnsupportedIslands } from '../../engine/islandScanner';
 import {
   clonePlatesForHistory,
   emptyStats,
@@ -28,6 +30,10 @@ export const createSupportSlice: StateCreator<
     | 'adjustSelectedSupportSectionRadius'
     | 'moveSupportControlPoint'
     | 'addBranchToSelectedSupport'
+    | 'scanIslands3DActivePlate'
+    | 'clearDetectedIslands3D'
+    | 'supportAllDetectedIslands3D'
+    | 'requestCameraFocusOnPoint'
     | 'clearSupportSelection'
     | 'generateSupportsActivePlate'
     | 'generateSupportsAllPlates'
@@ -39,7 +45,7 @@ export const createSupportSlice: StateCreator<
     | 'fuseSelectedSupports'
     | 'connectSelectedSupports'
   >
-> = (set) => ({
+> = (set, get) => ({
   toggleSelectSupport: (supportId, multi, part) =>
     set((s) => {
       const nextPart = part ?? s.activeSupportSection;
@@ -284,6 +290,79 @@ export const createSupportSlice: StateCreator<
         } pontas no mesmo tronco!)`,
       };
     }),
+
+  scanIslands3DActivePlate: () =>
+    set((s) => {
+      const plate = s.plates.find((p) => p.id === s.activePlateId);
+      if (!plate || plate.models.length === 0) {
+        return { detectedIslands3D: [], statusMessage: 'Nenhuma peça na placa para escanear ilhas' };
+      }
+      const found = scanPlateUnsupportedIslands(plate);
+      return {
+        detectedIslands3D: found,
+        statusMessage:
+          found.length === 0
+            ? 'Scanner 3D: ✓ 0 ilhas sem suporte — peça pronta para fatiar!'
+            : `Scanner 3D: ⚠ ${found.length} ${
+                found.length === 1 ? 'ilha sem suporte encontrada' : 'ilhas sem suporte encontradas'
+              } (clique na lista para focar a câmera)`,
+      };
+    }),
+
+  clearDetectedIslands3D: () => set({ detectedIslands3D: [] }),
+
+  supportAllDetectedIslands3D: () => {
+    const s = get();
+    const plate = s.plates.find((p) => p.id === s.activePlateId);
+    if (!plate || s.detectedIslands3D.length === 0) return;
+
+    const snap: HistorySnapshot = {
+      plates: clonePlatesForHistory(s.plates),
+      activePlateId: s.activePlateId,
+    };
+
+    const nextSupports = [...plate.supports];
+    const nextTrunks = [...plate.trunks];
+    let added = 0;
+
+    for (const isl of s.detectedIslands3D) {
+      const created =
+        createManualSupport(isl.modelId, isl.point, isl.normal, s.supportSettings, plate.models) ??
+        createManualMicroSupport(
+          isl.modelId,
+          isl.point,
+          isl.normal,
+          s.supportSettings,
+          plate.models
+        );
+      if (created) {
+        nextSupports.push({ ...created.support, isIsland: true });
+        if (created.trunk) nextTrunks.push(created.trunk);
+        added++;
+      }
+    }
+
+    const updatedPlate: Plate = {
+      ...plate,
+      supports: nextSupports,
+      trunks: nextTrunks,
+      supportStats: computeSupportStats(nextSupports, nextTrunks, plate.braces, s.supportSettings),
+    };
+    const remaining = scanPlateUnsupportedIslands(updatedPlate);
+
+    set({
+      plates: s.plates.map((p) => (p.id === s.activePlateId ? updatedPlate : p)),
+      detectedIslands3D: remaining,
+      historyPast: [...s.historyPast.slice(-24), snap],
+      historyFuture: [],
+      statusMessage: `Scanner 3D: +${added} suportes adicionados em ilhas (${remaining.length} restantes)!`,
+    });
+  },
+
+  requestCameraFocusOnPoint: (point) =>
+    set((s) => ({
+      cameraFocusRequest: { point, seq: (s.cameraFocusRequest?.seq ?? 0) + 1 },
+    })),
 
   clearSupportSelection: () => set({ selectedSupportIds: [] }),
 

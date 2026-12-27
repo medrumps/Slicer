@@ -190,7 +190,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenSlice, onOpenTutorial }) =
         <input
           ref={fileInputRef}
           type="file"
-          accept=".stl,.obj,.chitubox"
+          accept=".stl,.obj,.chitubox,.lys,.lyt,.ctp"
           multiple
           className="hidden"
           onChange={(e) => {
@@ -202,10 +202,10 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenSlice, onOpenTutorial }) =
         <button
           onClick={() => fileInputRef.current?.click()}
           className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-100 transition cursor-pointer"
-          title="Importar modelos .STL, .OBJ ou projetos pré-suportados .CHITUBOX"
+          title="Importar modelos .STL, .OBJ ou projetos .CHITUBOX / .LYS (Lychee) / .CTP"
         >
           <FolderOpen className="w-3.5 h-3.5 text-sky-400" />
-          <span>Importar 3D / .chitubox</span>
+          <span>Importar 3D / .lys</span>
         </button>
 
         {/* Built-in demo models dropdown */}

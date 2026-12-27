@@ -14,6 +14,8 @@ import {
   Settings2,
   Wrench,
   Gauge,
+  Radar,
+  Crosshair,
 } from 'lucide-react';
 import { useSlicerStore } from '../../store/useSlicerStore';
 import {
@@ -36,9 +38,14 @@ export const SupportsTab: React.FC<SupportsTabProps> = ({ activePlate }) => {
   const selectedModelIds = useSlicerStore((s) => s.selectedModelIds);
   const supportSettings = useSlicerStore((s) => s.supportSettings);
   const selectedSupportIds = useSlicerStore((s) => s.selectedSupportIds);
+  const detectedIslands3D = useSlicerStore((s) => s.detectedIslands3D);
   const activeTool = useSlicerStore((s) => s.activeTool);
 
   const setActiveTool = useSlicerStore((s) => s.setActiveTool);
+  const scanIslands3DActivePlate = useSlicerStore((s) => s.scanIslands3DActivePlate);
+  const clearDetectedIslands3D = useSlicerStore((s) => s.clearDetectedIslands3D);
+  const supportAllDetectedIslands3D = useSlicerStore((s) => s.supportAllDetectedIslands3D);
+  const requestCameraFocusOnPoint = useSlicerStore((s) => s.requestCameraFocusOnPoint);
   const updateSupportSettings = useSlicerStore((s) => s.updateSupportSettings);
   const applySupportPreset = useSlicerStore((s) => s.applySupportPreset);
   const generateSupportsActivePlate = useSlicerStore((s) => s.generateSupportsActivePlate);
@@ -133,6 +140,62 @@ export const SupportsTab: React.FC<SupportsTabProps> = ({ activePlate }) => {
           >
             <Trash2 className="w-3 h-3" /> Limpar Placa
           </button>
+        </div>
+
+        {/* 2b. ORA-Style 3D Island Scanner directly in the Viewport */}
+        <div className="p-2 rounded-lg bg-slate-900/80 border border-slate-800 space-y-1.5">
+          <div className="flex items-center justify-between gap-1.5">
+            <button
+              type="button"
+              onClick={scanIslands3DActivePlate}
+              disabled={!activePlate || activePlate.models.length === 0}
+              title="Escaneia toda a placa em 3D e marca com pinos rosa qualquer ilha sem suporte antes de fatiar"
+              className="flex-1 py-1.5 px-2 rounded-md bg-fuchsia-500/15 hover:bg-fuchsia-500/25 border border-fuchsia-400/40 disabled:opacity-40 text-fuchsia-200 font-semibold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer transition"
+            >
+              <Radar className="w-3.5 h-3.5" />
+              Escanear Ilhas 3D
+            </button>
+            {detectedIslands3D.length > 0 && (
+              <button
+                type="button"
+                onClick={clearDetectedIslands3D}
+                title="Ocultar pinos de ilhas"
+                className="px-2 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300 cursor-pointer"
+              >
+                Ocultar
+              </button>
+            )}
+          </div>
+          {detectedIslands3D.length > 0 && (
+            <div className="space-y-1.5 pt-1 border-t border-slate-800/80">
+              <div className="flex items-center justify-between text-[10px]">
+                <span className="text-rose-300 font-bold">
+                  ⚠ {detectedIslands3D.length}{' '}
+                  {detectedIslands3D.length === 1 ? 'ilha sem suporte' : 'ilhas sem suporte'}
+                </span>
+                <button
+                  type="button"
+                  onClick={supportAllDetectedIslands3D}
+                  className="px-2 py-0.5 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[10px] cursor-pointer transition"
+                >
+                  Suportar Todas
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto">
+                {detectedIslands3D.slice(0, 24).map((isl, idx) => (
+                  <button
+                    key={isl.id}
+                    type="button"
+                    onClick={() => requestCameraFocusOnPoint(isl.point)}
+                    title={`Focar câmera na ilha #${idx + 1} (${isl.heightMm.toFixed(1)}mm)`}
+                    className="px-1.5 py-0.5 rounded bg-fuchsia-500/20 hover:bg-fuchsia-500/35 border border-fuchsia-400/40 text-[9px] font-mono text-fuchsia-100 flex items-center gap-0.5 cursor-pointer"
+                  >
+                    <Crosshair className="w-2.5 h-2.5" />#{idx + 1} {isl.heightMm.toFixed(1)}mm
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

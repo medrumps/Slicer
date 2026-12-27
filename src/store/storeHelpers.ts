@@ -17,6 +17,7 @@ import {
 } from '../types/slicer';
 import { createDemoGeometry, registerGeometry } from '../engine/geometryUtils';
 import { computeSupportStats, generateSmartSupportsForPlate } from '../engine/supportEngine';
+import { DetectedIsland3D } from '../engine/islandScanner';
 
 export const MODEL_COLORS = ['#60a5fa', '#38bdf8', '#818cf8', '#34d399', '#a78bfa', '#f472b6'];
 
@@ -350,6 +351,8 @@ export interface SlicerState {
   activeSupportSection: 'tip' | 'branch' | 'trunk' | 'base';
   clipboardModels: ClipboardEntry[];
   measurePoints: Vec3[];
+  detectedIslands3D: DetectedIsland3D[];
+  cameraFocusRequest: { point: Vec3; seq: number } | null;
   showOverhangHeatmap: boolean;
   showBuildVolume: boolean;
   supportVisibility: 'all' | 'tips-only' | 'hidden';
@@ -478,6 +481,10 @@ export interface SlicerState {
     pos: Vec3
   ) => void;
   addBranchToSelectedSupport: (modelId: string, point: Vec3, normal: Vec3) => void;
+  scanIslands3DActivePlate: () => void;
+  clearDetectedIslands3D: () => void;
+  supportAllDetectedIslands3D: () => void;
+  requestCameraFocusOnPoint: (point: Vec3) => void;
   clearSupportSelection: () => void;
   generateSupportsActivePlate: () => void;
   generateSupportsAllPlates: () => void;
