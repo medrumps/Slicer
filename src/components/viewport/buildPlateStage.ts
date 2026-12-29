@@ -463,7 +463,9 @@ export function buildPlateSupportsGroup(
     ];
 
     pushStrut(coneEntries, s.tipEndPoint, embeddedContact, s.branchRadius, tipCol, s.id, 'tip');
-    pushSphere(embeddedContact, s.tipRadius * (tipsOnly ? 1.45 : 1.1), tipCol, s.id, 'tip');
+    if (s.loadClass === 'heavy' || tipsOnly) {
+      pushSphere(embeddedContact, s.tipRadius * (tipsOnly ? 1.35 : 0.9), tipCol, s.id, 'tip');
+    }
     if (tipsOnly) continue;
 
     pushSphere(s.tipEndPoint, s.branchRadius * 1.02, branchCol, s.id, 'branch');

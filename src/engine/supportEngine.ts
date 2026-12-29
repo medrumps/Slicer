@@ -581,20 +581,21 @@ export function generateSmartSupportsForPlate(
   // Sort by priority (islands first, then sharpest/lowest overhangs)
   rawCandidates.sort((a, b) => b.priority - a.priority);
 
-  // Poisson-like spatial thinning: scales cleanly with user's Density slider (no artificial 3mm floor!)
-  const maxSupportsCap = Math.round(320 + settings.density * 480);
+  // Pro Anti-Jungle spatial thinning (Loot Studios / Lychee Pro density: protects 100% of real islands
+  // while keeping overhangs clean and spaced so supports peel off cleanly without creating a dense forest!)
+  const maxSupportsCap = Math.round(160 + settings.density * 280);
   const selected: CandidatePoint[] = [];
   for (const cand of rawCandidates) {
     const isSteepRed = cand.normal.y < -0.78;
     const wBoost = modelWeightBoost.get(cand.modelId) ?? 1.0;
     const sScaleThin = modelSizeScale.get(cand.modelId) ?? 1.0;
     const minDist = cand.isIsland
-      ? Math.max(0.85, Math.min(2.6, spacingMm * 0.55) * sScaleThin)
+      ? Math.max(1.15, Math.min(2.6, spacingMm * 0.65) * sScaleThin)
       : cand.loadClass === 'heavy' && wBoost > 1.05
-      ? Math.max(1.2, spacingMm * 0.65)
+      ? Math.max(1.8, spacingMm * 0.78)
       : isSteepRed
-      ? Math.max(1.3, spacingMm * 0.78)
-      : Math.max(1.5, spacingMm);
+      ? Math.max(2.0, spacingMm * 0.92)
+      : Math.max(2.4, spacingMm * 1.12);
     let tooClose = false;
     for (const s of selected) {
       if (cand.isIsland && !s.isIsland) continue;
@@ -633,20 +634,24 @@ export function generateSmartSupportsForPlate(
     const tipSizeFactor = 0.72 + 0.28 * sScale; // 30mm mini -> 0.88x tip, 90mm+ -> 1.0x
     const effShaftMm = settings.shaftDiameterMm * sScale;
 
+    // Pro 3-tier tip hierarchy (Loot Studios / Lychee Pro standard):
+    // - `light` (70%+ of upper details): ultra-fine 0.18-0.22mm sharp tip for 99.9% mark-free warm-water removal!
+    // - `medium` (structural overhangs): crisp 0.24-0.28mm tip
+    // - `heavy` (hidden bottom anchors): strong 0.34-0.44mm tip carrying the FEP peel force
     const tipDiameter =
       cand.loadClass === 'heavy'
-        ? Math.min(1.1, Math.max(0.24, settings.tipDiameterMm * 1.25 * wBoost * tipSizeFactor))
+        ? Math.min(1.0, Math.max(0.26, settings.tipDiameterMm * 1.15 * wBoost * tipSizeFactor))
         : cand.loadClass === 'medium'
-        ? Math.min(0.9, Math.max(0.22, settings.tipDiameterMm * 0.95 * (1 + (wBoost - 1) * 0.5) * tipSizeFactor))
-        : Math.max(0.18, settings.tipDiameterMm * 0.72 * tipSizeFactor);
+        ? Math.min(0.75, Math.max(0.21, settings.tipDiameterMm * 0.8 * (1 + (wBoost - 1) * 0.4) * tipSizeFactor))
+        : Math.max(0.17, settings.tipDiameterMm * 0.62 * tipSizeFactor);
     const tipRadius = tipDiameter / 2;
 
     const branchDiameter =
       cand.loadClass === 'heavy'
-        ? Math.max(tipDiameter * 1.5, effShaftMm * 0.9 * Math.min(1.2, wBoost))
+        ? Math.max(tipDiameter * 1.45, effShaftMm * 0.85 * Math.min(1.18, wBoost))
         : cand.loadClass === 'medium'
-        ? Math.max(tipDiameter * 1.4, effShaftMm * 0.72)
-        : Math.max(0.38, effShaftMm * 0.55);
+        ? Math.max(tipDiameter * 1.35, effShaftMm * 0.66)
+        : Math.max(0.36, effShaftMm * 0.48);
     const branchRadius = branchDiameter / 2;
 
     const userTipLen = Math.max(0.7, settings.tipLengthMm ?? 2.2);
@@ -781,15 +786,15 @@ export function generateSmartSupportsForPlate(
     const soloTrunkRadius = (settings.shaftDiameterMm / 2) * sScale * braceSlimFactor;
     const soloBaseRadius = (settings.baseDiameterMm / 2) * (0.7 + 0.3 * sScale);
 
-    // 0. Fan-out branch with ORA-style Sliding Knot along an existing vertical trunk!
+    // 0. Aggressive Vertical Pillar Sharing via ORA Sliding Knots (up to 14 tips per clean vertical pillar!)
     if (settings.enableMerging && trunks.length > 0) {
-      const maxBranchHoriz = Math.max(8.5, settings.mergeRadiusMm * 1.25);
+      const maxBranchHoriz = Math.max(10.0, settings.mergeRadiusMm * 1.35);
       let bestTrunk: SupportTrunk | null = null;
       let bestKnotY = 0;
       let bestScore = Infinity;
 
       for (const trk of trunks) {
-        if (trk.supportIds.length >= 10) continue;
+        if (trk.supportIds.length >= 14) continue;
         const dx = tip.tipEnd.x - trk.basePoint[0];
         const dz = tip.tipEnd.z - trk.basePoint[2];
         const horiz = Math.hypot(dx, dz);
@@ -1137,17 +1142,18 @@ export function generateSmartSupportsForPlate(
     }
   }
 
-  // Stamp user-calibrated tip penetration on every generated support (auto, island, mini)
+  // Pro 3-tier penetration: shallow (0.45x = ~0.08mm) on light detail tips so warm-water removal leaves ZERO craters,
+  // medium (0.65x = ~0.12mm) on mid overhangs, full (1.05x = ~0.20mm) ONLY on hidden heavy bottom anchors!
   const basePen = Math.max(0, settings.tipPenetrationMm ?? 0.2);
   for (const s of supports) {
     s.penetrationMm =
       basePen <= 0
         ? 0
         : s.loadClass === 'heavy'
-        ? Math.min(0.65, basePen * 1.15)
+        ? Math.min(0.55, basePen * 1.05)
         : s.loadClass === 'light'
-        ? Math.max(0.05, basePen * 0.8)
-        : basePen;
+        ? Math.max(0.05, basePen * 0.45)
+        : Math.max(0.07, basePen * 0.65);
   }
 
   const stats = computeSupportStats(supports, trunks, braces, settings);

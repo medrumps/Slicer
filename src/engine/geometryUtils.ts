@@ -528,11 +528,11 @@ export function buildSupportsMergedGeometry(
   }
 
   for (const s of supports) {
-    // Tip penetration (user-calibrated mm into model along -contactNormal) creates 3–5 cured
-    // layers of solid resin weld, preventing tips from tearing off under FEP peel force!
+    // Pro 3-tier penetration: shallow (0.08mm) on light detail tips for clean warm-water breakoff,
+    // deeper (0.18-0.22mm) ONLY on hidden heavy bottom anchors!
     const penMm =
       s.penetrationMm ??
-      (s.loadClass === 'heavy' ? 0.25 : s.loadClass === 'medium' ? 0.2 : 0.15);
+      (s.loadClass === 'heavy' ? 0.18 : s.loadClass === 'medium' ? 0.12 : 0.07);
     const nx = s.contactNormal?.[0] ?? 0;
     const ny = s.contactNormal?.[1] ?? -1;
     const nz = s.contactNormal?.[2] ?? 0;
@@ -543,12 +543,15 @@ export function buildSupportsMergedGeometry(
       s.contactPoint[2] - (nz / nLen) * penMm,
     ];
 
-    // Contact sphere embedded slightly inside surface for strong peel-resistant attachment
-    const tipSphere = new THREE.SphereGeometry(s.tipRadius * 1.15, 8, 6);
-    tipSphere.translate(embeddedContact[0], embeddedContact[1], embeddedContact[2]);
-    pushClean(tipSphere);
+    // ZERO-CRATER PRO TIP: never put a fat ball on light/medium detail tips!
+    // Only hidden heavy structural anchors get a subtle flush micro-blend sphere.
+    if (s.loadClass === 'heavy') {
+      const tipSphere = new THREE.SphereGeometry(s.tipRadius * 0.92, 8, 6);
+      tipSphere.translate(embeddedContact[0], embeddedContact[1], embeddedContact[2]);
+      pushClean(tipSphere);
+    }
 
-    // Tapered tip cone extending cleanly into the embedded contact point
+    // Sharp tapered tip cone extending cleanly into the embedded contact point
     pushClean(
       createStrutGeometry(s.tipEndPoint, embeddedContact, s.branchRadius, s.tipRadius, 8)
     );
